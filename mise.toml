@@ -1,0 +1,69 @@
+[tools]
+go = "1.27.0"
+kind = "0.32.0"
+kubectl = "1.36.3"
+
+[env]
+CGO_ENABLED = "0"
+
+[tasks.build]
+description = "Build the controller and agent"
+run = "go build -o bin/controller ./cmd/controller && go build -o bin/agent ./cmd/agent"
+
+[tasks.run]
+description = "Run the controller"
+run = "go run ./cmd/controller"
+
+[tasks.test]
+description = "Run the tests"
+run = "go test ./..."
+
+[tasks.image]
+description = "Build the container image"
+run = "podman build -t ghcr.io/dvjn/node-lb:edge ."
+
+[tasks.manifests-check]
+description = "Client-side dry-run of the deployment manifests"
+run = """
+if command -v kubectl >/dev/null 2>&1; then
+  # Client validation requires discovery from a reachable cluster.
+  kubectl apply --dry-run=client -f deploy/node-lb.yaml
+else
+  echo "kubectl not found: install kubectl to validate deploy/node-lb.yaml" >&2
+  exit 1
+fi
+"""
+
+[tasks.e2e]
+description = "Create a kind cluster, run the end-to-end tests, and delete it"
+run = "go test -tags e2e -count=1 -v -timeout 20m ./test/e2e/"
+
+[tasks.e2e-down]
+description = "Delete the kind e2e cluster"
+run = "kind delete cluster --name node-lb-e2e || true"
+
+[tasks.fmt-check]
+description = "Fail if any file is not gofmt-clean"
+run = """
+unformatted="$(gofmt -l .)"
+if [ -n "$unformatted" ]; then
+  echo "$unformatted" >&2
+  exit 1
+fi
+"""
+
+[tasks.vet]
+description = "Vet every package, e2e build tag included"
+run = "go vet -tags e2e ./..."
+
+[tasks.tidy-check]
+description = "Fail if go.mod or go.sum would change"
+run = "go mod tidy -diff"
+
+[tasks.check]
+description = "Run formatting, vet, dependency, and unit checks"
+depends = ["fmt-check", "vet", "tidy-check", "test"]
+
+[tasks.tidy]
+description = "Tidy the module dependencies"
+run = "go mod tidy"

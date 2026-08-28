@@ -1,0 +1,6 @@
+# Allow only build inputs.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
