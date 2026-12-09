@@ -19,7 +19,10 @@ type Backend struct {
 }
 
 type Binding struct {
+	// Key.Addr is the advertised address; Local is the destination address
+	// packets carry on the node.
 	Key      PortKey
+	Local    netip.Addr
 	Node     string
 	Service  types.NamespacedName
 	Backends []Backend
@@ -124,7 +127,7 @@ func ComputeDesired(services []*corev1.Service, nodes []NodeGroups, endpoints En
 					claims = append(claims, claim)
 					candidates[key] = append(candidates[key], candidateBinding{
 						claim:   claim,
-						binding: Binding{Key: key, Node: node.Node, Service: name, Backends: matched[i]},
+						binding: Binding{Key: key, Local: node.LocalAddress(address), Node: node.Node, Service: name, Backends: matched[i]},
 					})
 				}
 			}
@@ -235,7 +238,7 @@ func dropDuplicateAddresses(nodes []NodeGroups) ([]NodeGroups, []DuplicateAddres
 
 	pruned := make([]NodeGroups, 0, len(sorted))
 	for _, node := range sorted {
-		kept := NodeGroups{Node: node.Node, Groups: map[string][]netip.Addr{}}
+		kept := NodeGroups{Node: node.Node, Groups: map[string][]netip.Addr{}, Local: node.Local}
 		for group, addresses := range node.Groups {
 			for _, address := range addresses {
 				if keeper[address] == node.Node {

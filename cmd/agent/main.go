@@ -64,6 +64,9 @@ func main() {
 		NFT:               nftables,
 		LoadBalancerClass: *loadBalancerClass,
 	}
+	if !*dryRun {
+		reconciler.HostAddresses = agent.InterfaceAddresses
+	}
 	if err := reconciler.SetupWithManager(manager); err != nil {
 		logger.Error(err, "unable to set up agent reconciler")
 		os.Exit(1)

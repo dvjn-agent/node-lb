@@ -188,7 +188,7 @@ func dnatRule(binding domain.Binding) string {
 	}
 
 	match := fmt.Sprintf("%s daddr %s %s dport %d",
-		family, binding.Key.Addr, protocolName(binding.Key), binding.Key.Port)
+		family, localAddress(binding), protocolName(binding.Key), binding.Key.Port)
 
 	if len(backends) == 1 {
 		return fmt.Sprintf("%s dnat %s to %s", match, family, hostPort(backends[0].Addr, backends[0].Port))
@@ -213,9 +213,17 @@ func masqueradeRulesFor(binding domain.Binding) []string {
 		rules = append(rules, fmt.Sprintf(
 			"%s daddr %s %s dport %d ct original %s daddr %s ct original proto-dst %d masquerade",
 			keyFamily, backend.Addr, protocolName(binding.Key), backend.Port,
-			keyFamily, binding.Key.Addr, binding.Key.Port))
+			keyFamily, localAddress(binding), binding.Key.Port))
 	}
 	return rules
+}
+
+// localAddress falls back to the advertised address for untranslated bindings.
+func localAddress(binding domain.Binding) netip.Addr {
+	if binding.Local.IsValid() {
+		return binding.Local
+	}
+	return binding.Key.Addr
 }
 
 func familyBackends(binding domain.Binding, wantV6 bool) []domain.Backend {

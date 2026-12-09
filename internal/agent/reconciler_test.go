@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -48,7 +49,7 @@ func dualAddressNode() *corev1.Node {
 			Name:        "node-a",
 			Annotations: map[string]string{"node-lb.dvjn.dev/group.default": "203.0.113.141,198.51.100.9"},
 		},
-		Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{
+		Status: corev1.NodeStatus{Conditions: readyConditions(), Addresses: []corev1.NodeAddress{
 			{Type: corev1.NodeExternalIP, Address: "203.0.113.141"},
 			{Type: corev1.NodeExternalIP, Address: "198.51.100.9"},
 		}},
@@ -144,7 +145,7 @@ func TestBindingsForOtherNodesAreExcluded(t *testing.T) {
 			Name:        "node-b",
 			Annotations: map[string]string{"node-lb.dvjn.dev/group.default": "192.0.2.7"},
 		},
-		Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{
+		Status: corev1.NodeStatus{Conditions: readyConditions(), Addresses: []corev1.NodeAddress{
 			{Type: corev1.NodeExternalIP, Address: "192.0.2.7"},
 		}},
 	}
@@ -238,5 +239,51 @@ func TestBoundAddressWithoutStatusIsWithheld(t *testing.T) {
 
 	if len(nftables.lastBindings) != 0 {
 		t.Fatalf("bindings = %v, want none until the address is advertised", nftables.lastBindings)
+	}
+}
+
+func readyConditions() []corev1.NodeCondition {
+	return []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
+}
+
+func TestIneligibleNodeIsNotProgrammed(t *testing.T) {
+	node := dualAddressNode()
+	node.Spec.Unschedulable = true
+	nftables := &recordingNFT{}
+	reconciler := newReconciler(t, nftables, node, lbService("web", "203.0.113.141"), readySlice("web"))
+
+	runReconcile(t, reconciler)
+
+	if len(nftables.lastBindings) != 0 {
+		t.Fatalf("bindings = %v, want none on a cordoned node", nftables.lastBindings)
+	}
+}
+
+func TestTranslatedBindingCarriesLocalAddress(t *testing.T) {
+	node := dualAddressNode()
+	node.Annotations["node-lb.dvjn.dev/group.default"] = "203.0.113.141@10.0.0.23"
+	nftables := &recordingNFT{}
+	reconciler := newReconciler(t, nftables, node, lbService("web", "203.0.113.141"), readySlice("web"))
+
+	runReconcile(t, reconciler)
+
+	if len(nftables.lastBindings) != 1 || nftables.lastBindings[0].Local.String() != "10.0.0.23" {
+		t.Fatalf("bindings = %+v, want one with local address 10.0.0.23", nftables.lastBindings)
+	}
+}
+
+func TestMissingLocalAddresses(t *testing.T) {
+	present := []netip.Addr{netip.MustParseAddr("10.0.0.23"), netip.MustParseAddr("100.64.0.2")}
+	bindings := []domain.Binding{
+		{Key: domain.PortKey{Addr: netip.MustParseAddr("203.0.113.141"), Port: 443}, Local: netip.MustParseAddr("10.0.0.23")},
+		{Key: domain.PortKey{Addr: netip.MustParseAddr("203.0.113.141"), Port: 80}, Local: netip.MustParseAddr("10.0.0.23")},
+		{Key: domain.PortKey{Addr: netip.MustParseAddr("198.51.100.9"), Port: 443}, Local: netip.MustParseAddr("10.0.0.99")},
+		{Key: domain.PortKey{Addr: netip.MustParseAddr("100.64.0.2"), Port: 443}},
+		{Key: domain.PortKey{Addr: netip.MustParseAddr("100.64.0.3"), Port: 443}},
+	}
+	got := MissingLocalAddresses(bindings, present)
+	want := []string{"10.0.0.99", "100.64.0.3"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("missing = %v, want %v", got, want)
 	}
 }

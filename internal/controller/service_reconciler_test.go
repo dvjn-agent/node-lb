@@ -40,7 +40,7 @@ func lbNode() *corev1.Node {
 			Name:        "node-a",
 			Annotations: map[string]string{"node-lb.dvjn.dev/group.default": "203.0.113.141"},
 		},
-		Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{
+		Status: corev1.NodeStatus{Conditions: readyConditions(), Addresses: []corev1.NodeAddress{
 			{Type: corev1.NodeExternalIP, Address: "203.0.113.141"},
 		}},
 	}
@@ -531,5 +531,132 @@ func TestServicePredicateCatchesLoadBalancerRemoval(t *testing.T) {
 	}
 	if predicateFuncs.Create(event.CreateEvent{Object: clusterIP}) {
 		t.Fatal("creating a ClusterIP must not trigger a reconcile")
+	}
+}
+
+func readyConditions() []corev1.NodeCondition {
+	return []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
+}
+
+func TestIngressUsesProxyIPMode(t *testing.T) {
+	reconciler := newReconciler(t, record.NewFakeRecorder(32),
+		lbNode(),
+		lbService("web", time.Unix(1000, 0), "uid-web"),
+		readySlice("web"),
+	)
+
+	runReconcile(t, reconciler)
+
+	ingress := serviceObject(t, reconciler, "web").Status.LoadBalancer.Ingress
+	if len(ingress) != 1 || ingress[0].IPMode == nil || *ingress[0].IPMode != corev1.LoadBalancerIPModeProxy {
+		t.Fatalf("ingress = %+v, want one entry with ipMode Proxy", ingress)
+	}
+}
+
+func TestVIPModeIngressIsRewrittenToProxy(t *testing.T) {
+	service := lbService("web", time.Unix(1000, 0), "uid-web")
+	service.Annotations = map[string]string{domain.BoundAnnotation: "203.0.113.141/TCP/443"}
+	service.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{IP: "203.0.113.141"}}
+	reconciler := newReconciler(t, record.NewFakeRecorder(32), lbNode(), service, readySlice("web"))
+
+	runReconcile(t, reconciler)
+
+	ingress := serviceObject(t, reconciler, "web").Status.LoadBalancer.Ingress
+	if len(ingress) != 1 || ingress[0].IPMode == nil || *ingress[0].IPMode != corev1.LoadBalancerIPModeProxy {
+		t.Fatalf("ingress = %+v, want the existing entry upgraded to ipMode Proxy", ingress)
+	}
+}
+
+func TestTranslatedAddressIsAdvertised(t *testing.T) {
+	node := lbNode()
+	node.Annotations["node-lb.dvjn.dev/group.default"] = "203.0.113.141@10.0.0.23"
+	reconciler := newReconciler(t, record.NewFakeRecorder(32),
+		node,
+		lbService("web", time.Unix(1000, 0), "uid-web"),
+		readySlice("web"),
+	)
+
+	runReconcile(t, reconciler)
+
+	if got := serviceIngress(t, reconciler, "web"); len(got) != 1 || got[0] != "203.0.113.141" {
+		t.Fatalf("ingress = %v, want the advertised 203.0.113.141", got)
+	}
+	if bound := serviceObject(t, reconciler, "web").Annotations[domain.BoundAnnotation]; bound != "203.0.113.141/TCP/443" {
+		t.Fatalf("bound annotation = %q, want the advertised address", bound)
+	}
+}
+
+func TestIneligibleNodeAddressesAreWithdrawn(t *testing.T) {
+	cases := map[string]func(*corev1.Node){
+		"cordoned":  func(n *corev1.Node) { n.Spec.Unschedulable = true },
+		"not ready": func(n *corev1.Node) { n.Status.Conditions[0].Status = corev1.ConditionUnknown },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			recorder := record.NewFakeRecorder(32)
+			node := lbNode()
+			reconciler := newReconciler(t, recorder, node,
+				lbService("web", time.Unix(1000, 0), "uid-web"),
+				readySlice("web"),
+			)
+			runReconcile(t, reconciler)
+			if got := serviceIngress(t, reconciler, "web"); len(got) != 1 {
+				t.Fatalf("ingress before = %v, want one address", got)
+			}
+			drainEvents(recorder)
+
+			var current corev1.Node
+			if err := reconciler.Get(context.Background(), types.NamespacedName{Name: node.Name}, &current); err != nil {
+				t.Fatal(err)
+			}
+			mutate(&current)
+			status := current.Status
+			if err := reconciler.Update(context.Background(), &current); err != nil {
+				t.Fatal(err)
+			}
+			current.Status = status
+			if err := reconciler.Status().Update(context.Background(), &current); err != nil {
+				t.Fatal(err)
+			}
+			runReconcile(t, reconciler)
+
+			if got := serviceIngress(t, reconciler, "web"); len(got) != 0 {
+				t.Fatalf("ingress after = %v, want none", got)
+			}
+			events := drainEvents(recorder)
+			found := false
+			for _, event := range events {
+				found = found || strings.Contains(event, "AddressesWithdrawn")
+			}
+			if !found {
+				t.Fatalf("events = %v, want an AddressesWithdrawn event", events)
+			}
+			runReconcile(t, reconciler)
+			if repeated := drainEvents(recorder); len(repeated) != 0 {
+				t.Fatalf("unchanged state repeated events: %v", repeated)
+			}
+		})
+	}
+}
+
+func TestNodePredicateTriggersOnEligibilityChanges(t *testing.T) {
+	predicateFuncs := NodeChangePredicate()
+	before := lbNode()
+	changes := map[string]func(*corev1.Node){
+		"cordon":    func(n *corev1.Node) { n.Spec.Unschedulable = true },
+		"not ready": func(n *corev1.Node) { n.Status.Conditions[0].Status = corev1.ConditionFalse },
+	}
+	for name, change := range changes {
+		after := lbNode()
+		change(after)
+		if !predicateFuncs.Update(event.UpdateEvent{ObjectOld: before, ObjectNew: after}) {
+			t.Errorf("%s must trigger a reconcile", name)
+		}
+	}
+
+	heartbeat := lbNode()
+	heartbeat.Status.Conditions[0].LastHeartbeatTime = metav1.Now()
+	if predicateFuncs.Update(event.UpdateEvent{ObjectOld: before, ObjectNew: heartbeat}) {
+		t.Error("a Ready heartbeat without a status change must not trigger a reconcile")
 	}
 }

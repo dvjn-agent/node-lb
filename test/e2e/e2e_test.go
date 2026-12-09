@@ -321,6 +321,11 @@ func TestStatusAndRules(t *testing.T) {
 			ruleset
 	})
 
+	ipMode := kubectl(t, "get", "service", "sr-web", "-o", "jsonpath={.status.loadBalancer.ingress[*].ipMode}")
+	if ipMode != "Proxy" {
+		t.Errorf("ingress ipMode = %q, want Proxy so kube-proxy leaves the address to node-lb", ipMode)
+	}
+
 	waitForHTTPMarker(t, "http://"+e.defaultIP+":80/hostname", "sr-web-")
 }
 

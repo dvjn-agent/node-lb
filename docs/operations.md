@@ -35,6 +35,7 @@ Test traffic from another host. Node-local traffic bypasses the prerouting rules
 | `AddressConflict` | Another Service owns the requested address and port. |
 | `BoundAnnotationConflict` | The stored binding conflicts with another Service. |
 | `Pending` | A required backend or address family is unavailable. |
+| `AddressesWithdrawn` | The Node is not eligible, and its addresses are not advertised. |
 
 ## Uninstall
 

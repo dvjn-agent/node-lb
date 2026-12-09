@@ -338,3 +338,27 @@ func TestAddressRequiresBackendsOnEveryPort(t *testing.T) {
 		t.Fatalf("pending reason = %q", desired.Pending[name])
 	}
 }
+
+func TestTranslatedAddressAdvertisesPublicAndBindsLocal(t *testing.T) {
+	local := netip.MustParseAddr("10.0.0.23")
+	node := NodeGroups{
+		Node:   "node-a",
+		Groups: map[string][]netip.Addr{"default": {defaultAddr}},
+		Local:  map[netip.Addr]netip.Addr{defaultAddr: local},
+	}
+	service := loadBalancerService("apps", "web", "", corev1.ServiceExternalTrafficPolicyLocal, epoch, 443)
+	endpoints := fakeEndpoints{local: map[string][]Backend{
+		"apps/web:@node-a": {{Addr: netip.MustParseAddr("10.244.0.5"), Port: 8443, Node: "node-a"}},
+	}}
+
+	desired := ComputeDesired([]*corev1.Service{service}, []NodeGroups{node}, endpoints, nil)
+
+	name := types.NamespacedName{Namespace: "apps", Name: "web"}
+	if got := desired.Ingress[name]; len(got) != 1 || got[0] != defaultAddr {
+		t.Fatalf("ingress = %v, want the advertised %s", got, defaultAddr)
+	}
+	bindings := desired.Bindings["node-a"]
+	if len(bindings) != 1 || bindings[0].Key.Addr != defaultAddr || bindings[0].Local != local {
+		t.Fatalf("bindings = %+v, want key %s with local %s", bindings, defaultAddr, local)
+	}
+}

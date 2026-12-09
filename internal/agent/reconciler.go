@@ -4,7 +4,10 @@ package agent
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/netip"
+	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -13,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/dvjn/node-lb/internal/controller"
@@ -29,6 +33,11 @@ type Reconciler struct {
 
 	// LoadBalancerClass must match the controller.
 	LoadBalancerClass string
+
+	// HostAddresses lists the node's interface addresses; nil skips the check.
+	HostAddresses func() ([]netip.Addr, error)
+
+	lastMissing string
 }
 
 func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result, error) {
@@ -54,7 +63,67 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result
 	if err := r.NFT.Sync(ctx, bindings); err != nil {
 		return ctrl.Result{}, fmt.Errorf("syncing nftables: %w", err)
 	}
+	r.warnMissingLocalAddresses(ctx, bindings)
 	return ctrl.Result{}, nil
+}
+
+// warnMissingLocalAddresses flags bindings that can never match because their
+// local address is not on this node, typically a mistyped translation.
+func (r *Reconciler) warnMissingLocalAddresses(ctx context.Context, bindings []domain.Binding) {
+	if r.HostAddresses == nil {
+		return
+	}
+	logger := log.FromContext(ctx)
+	present, err := r.HostAddresses()
+	if err != nil {
+		logger.Error(err, "listing host addresses")
+		return
+	}
+	missing := MissingLocalAddresses(bindings, present)
+	fingerprint := strings.Join(missing, ",")
+	if fingerprint == r.lastMissing {
+		return
+	}
+	r.lastMissing = fingerprint
+	if len(missing) > 0 {
+		logger.Info("local addresses of bound Services are not on this node; their traffic cannot match",
+			"addresses", missing)
+	}
+}
+
+// MissingLocalAddresses returns the sorted local addresses of bindings that
+// are not among present.
+func MissingLocalAddresses(bindings []domain.Binding, present []netip.Addr) []string {
+	var missing []string
+	for _, binding := range bindings {
+		local := binding.Local
+		if !local.IsValid() {
+			local = binding.Key.Addr
+		}
+		if slices.Contains(present, local) || slices.Contains(missing, local.String()) {
+			continue
+		}
+		missing = append(missing, local.String())
+	}
+	slices.Sort(missing)
+	return missing
+}
+
+// InterfaceAddresses lists the addresses on the host's interfaces.
+func InterfaceAddresses() ([]netip.Addr, error) {
+	interfaceAddrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	var addresses []netip.Addr
+	for _, interfaceAddr := range interfaceAddrs {
+		prefix, err := netip.ParsePrefix(interfaceAddr.String())
+		if err != nil {
+			continue
+		}
+		addresses = append(addresses, prefix.Addr().Unmap())
+	}
+	return addresses, nil
 }
 
 // NodeBindings returns bindings present in both owned state and advertised status.
@@ -68,6 +137,9 @@ func NodeBindings(services []*corev1.Service, nodes []corev1.Node, slices []disc
 
 	var groups []domain.NodeGroups
 	for i := range nodes {
+		if eligible, _ := domain.NodeEligible(&nodes[i]); !eligible {
+			continue
+		}
 		parsed, _ := domain.ParseNodeGroups(nodes[i].Name, nodes[i].Annotations)
 		groups = append(groups, parsed)
 	}

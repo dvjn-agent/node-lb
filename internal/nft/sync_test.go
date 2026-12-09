@@ -244,3 +244,24 @@ func TestTableNamedForItsCommentIsCollected(t *testing.T) {
 		t.Fatalf("tables after sync = %v, want %s collected", got, TableName(stale))
 	}
 }
+
+func TestTranslatedBindingMatchesLocalAddress(t *testing.T) {
+	syncer, fake := newFakeSyncer()
+	translated := binding(t, "203.0.113.141", 443,
+		domain.Backend{Addr: mustAddr(t, "10.244.1.5"), Port: 8443, Node: "node-b", Masquerade: true},
+	)
+	translated.Local = mustAddr(t, "10.0.0.23")
+	if err := syncer.Sync(context.Background(), []domain.Binding{translated}); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+
+	table := TableName(webService)
+	wantDNAT := []string{"ip daddr 10.0.0.23 tcp dport 443 dnat ip to 10.244.1.5:8443"}
+	if got := chainRules(t, fake, table, preroutingChain); !reflect.DeepEqual(got, wantDNAT) {
+		t.Fatalf("prerouting rules = %v, want %v", got, wantDNAT)
+	}
+	wantMasquerade := []string{"ip daddr 10.244.1.5 tcp dport 8443 ct original ip daddr 10.0.0.23 ct original proto-dst 443 masquerade"}
+	if got := chainRules(t, fake, table, postroutingChain); !reflect.DeepEqual(got, wantMasquerade) {
+		t.Fatalf("postrouting rules = %v, want %v", got, wantMasquerade)
+	}
+}

@@ -15,6 +15,24 @@ The value is a comma-separated list of IPv4 or IPv6 addresses. Traffic for each
 address must reach the annotated node. The address does not need to appear in
 `Node.status.addresses`.
 
+### Translated addresses
+
+When a 1:1 NAT sits in front of the node, clients use one address and packets
+arrive at the node addressed to another. This is common for cloud public IPs
+and for router port forwards. Write such an entry as `<advertised>@<local>`:
+
+    metadata:
+      annotations:
+        node-lb.dvjn.dev/group.public: 203.0.113.141@10.0.0.23
+
+Node LB publishes the advertised address in the Service status and matches
+traffic on the local address. Both addresses must be from the same IP family.
+On one node, each local address maps to one advertised address, and each
+advertised address to one local address.
+
+The agent logs a warning when a bound local address is not on any of the node's
+interfaces, because traffic for it can never match.
+
 A Node may have multiple groups:
 
     metadata:
@@ -24,6 +42,14 @@ A Node may have multiple groups:
 
 If the same address appears on multiple Nodes, the Node with the
 lexicographically first name owns it.
+
+### Node eligibility
+
+Node LB advertises a Node's addresses only while the Node is Ready, is not
+cordoned, and is not being deleted. Otherwise it
+withdraws them from Service status and removes their rules, so clients and DNS
+that follow the status move to the remaining Nodes. Cordon a Node before
+maintenance to drain its traffic first.
 
 Remove a group with:
 
@@ -60,6 +86,10 @@ Set `spec.externalTrafficPolicy` when needed:
 
 Node LB assigns an address only when every Service port has a ready backend from
 the same IP family.
+
+Node LB sets `ipMode: Proxy` on every address it publishes, so kube-proxy does
+not also program the address on every Node. Traffic to the address is handled
+only by the agent on the Node that owns it.
 
 ### Optional LoadBalancer class
 

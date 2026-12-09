@@ -2,7 +2,7 @@
 
 You need:
 
-- A Kubernetes cluster with Linux nodes and nftables.
+- A Kubernetes 1.30 or newer cluster with Linux nodes and nftables.
 - `kubectl` access.
 - An IP address whose traffic reaches one cluster node.
 

@@ -15,6 +15,7 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -84,18 +85,25 @@ func (r *ServiceReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl
 
 	var groups []domain.NodeGroups
 	skippedByNode := map[string][]domain.SkippedAddress{}
+	withdrawnByNode := map[string]string{}
 	for i := range nodeList.Items {
 		node := &nodeList.Items[i]
 		parsed, skipped := domain.ParseNodeGroups(node.Name, node.Annotations)
-		groups = append(groups, parsed)
 		skippedByNode[node.Name] = skipped
+		if eligible, reason := domain.NodeEligible(node); !eligible {
+			if len(parsed.Groups) > 0 {
+				withdrawnByNode[node.Name] = reason
+			}
+			continue
+		}
+		groups = append(groups, parsed)
 	}
 
 	owners, ownershipConflicts := ExistingOwners(candidates)
 	lookup := endpoints.NewLookup(candidates, sliceList.Items)
 	desired := domain.ComputeDesired(candidates, groups, lookup, owners)
 
-	r.emitNodeWarnings(&nodeList, skippedByNode, desired.DuplicateAddresses)
+	r.emitNodeWarnings(&nodeList, skippedByNode, withdrawnByNode, desired.DuplicateAddresses)
 
 	lossesByService := map[types.NamespacedName][]domain.ConflictLoss{}
 	for _, loss := range desired.Losses {
@@ -162,7 +170,7 @@ func (r *ServiceReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl
 	return ctrl.Result{}, nil
 }
 
-func (r *ServiceReconciler) emitNodeWarnings(nodeList *corev1.NodeList, skippedByNode map[string][]domain.SkippedAddress, duplicates []domain.DuplicateAddress) {
+func (r *ServiceReconciler) emitNodeWarnings(nodeList *corev1.NodeList, skippedByNode map[string][]domain.SkippedAddress, withdrawnByNode map[string]string, duplicates []domain.DuplicateAddress) {
 	liveNodes := map[string]bool{}
 	for i := range nodeList.Items {
 		node := &nodeList.Items[i]
@@ -178,11 +186,21 @@ func (r *ServiceReconciler) emitNodeWarnings(nodeList *corev1.NodeList, skippedB
 			}
 		}
 
+		withdrawn := withdrawnByNode[node.Name]
+		if withdrawn != "" {
+			messages = append(messages, "addresses withdrawn: "+withdrawn)
+		}
+
 		fingerprint := strings.Join(messages, "\n")
 		if r.lastNodeWarnings[node.Name] == fingerprint {
 			continue
 		}
 		r.lastNodeWarnings[node.Name] = fingerprint
+
+		if withdrawn != "" {
+			r.Recorder.Eventf(node, corev1.EventTypeNormal, "AddressesWithdrawn",
+				"group addresses are not advertised: %s", withdrawn)
+		}
 
 		for _, skip := range skippedByNode[node.Name] {
 			r.Recorder.Eventf(node, corev1.EventTypeWarning, "InvalidGroupAddress",
@@ -367,9 +385,26 @@ func NodeChangePredicate() predicate.Funcs {
 				return true
 			}
 			return !maps.Equal(oldNode.Annotations, newNode.Annotations) ||
-				!slices.Equal(oldNode.Status.Addresses, newNode.Status.Addresses)
+				!slices.Equal(oldNode.Status.Addresses, newNode.Status.Addresses) ||
+				eligibilityInputsChanged(oldNode, newNode)
 		},
 	}
+}
+
+// eligibilityInputsChanged compares only what domain.NodeEligible reads.
+func eligibilityInputsChanged(oldNode, newNode *corev1.Node) bool {
+	return oldNode.Spec.Unschedulable != newNode.Spec.Unschedulable ||
+		(oldNode.DeletionTimestamp == nil) != (newNode.DeletionTimestamp == nil) ||
+		readyStatus(oldNode) != readyStatus(newNode)
+}
+
+func readyStatus(node *corev1.Node) corev1.ConditionStatus {
+	for _, condition := range node.Status.Conditions {
+		if condition.Type == corev1.NodeReady {
+			return condition.Status
+		}
+	}
+	return ""
 }
 
 func (r *ServiceReconciler) mapNodeToServices(ctx context.Context, _ client.Object) []reconcile.Request {
@@ -404,10 +439,15 @@ func (r *ServiceReconciler) mapSliceToService(ctx context.Context, object client
 	return []reconcile.Request{{NamespacedName: name}}
 }
 
+// ingressFor sets ipMode Proxy so kube-proxy leaves these addresses to the
+// agents instead of programming them on every node.
 func ingressFor(addresses []netip.Addr) []corev1.LoadBalancerIngress {
 	var ingress []corev1.LoadBalancerIngress
 	for _, address := range addresses {
-		ingress = append(ingress, corev1.LoadBalancerIngress{IP: address.String()})
+		ingress = append(ingress, corev1.LoadBalancerIngress{
+			IP:     address.String(),
+			IPMode: ptr.To(corev1.LoadBalancerIPModeProxy),
+		})
 	}
 	return ingress
 }
@@ -417,7 +457,7 @@ func ingressEqual(current, want []corev1.LoadBalancerIngress) bool {
 		return false
 	}
 	for i := range current {
-		if current[i].IP != want[i].IP {
+		if current[i].IP != want[i].IP || !ptr.Equal(current[i].IPMode, want[i].IPMode) {
 			return false
 		}
 	}

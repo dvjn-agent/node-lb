@@ -87,15 +87,44 @@ func createCluster(created *atomic.Bool) error {
 			return err
 		}
 	} else {
+		config, err := kindConfig()
+		if err != nil {
+			return err
+		}
+		defer os.Remove(config)
 		created.Store(true)
 		if err := stream("kind", "create", "cluster",
 			"--name", clusterName,
-			"--config", filepath.Join(repoRoot, "test", "e2e", "kind-config.yaml"),
+			"--config", config,
 			"--kubeconfig", kubeconfig); err != nil {
 			return err
 		}
 	}
 	return os.Setenv("KUBECONFIG", kubeconfig)
+}
+
+// kindConfig applies E2E_KUBE_PROXY_MODE (iptables, nftables or ipvs) to the
+// checked-in cluster config.
+func kindConfig() (string, error) {
+	source, err := os.ReadFile(filepath.Join(repoRoot, "test", "e2e", "kind-config.yaml"))
+	if err != nil {
+		return "", err
+	}
+	config := string(source)
+	if mode := os.Getenv("E2E_KUBE_PROXY_MODE"); mode != "" {
+		config += fmt.Sprintf("networking:\n  kubeProxyMode: %s\n", mode)
+	}
+
+	file, err := os.CreateTemp("", "e2e-kind-*.yaml")
+	if err != nil {
+		return "", err
+	}
+	if _, err := file.WriteString(config); err != nil {
+		file.Close()
+		os.Remove(file.Name())
+		return "", err
+	}
+	return file.Name(), file.Close()
 }
 
 func clusterExists() (bool, error) {
