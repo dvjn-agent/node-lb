@@ -24,6 +24,12 @@ Inspect rules on a node that holds an address:
 
 Test traffic from another host. Node-local traffic bypasses the prerouting rules.
 
+Check the gateway, if deployed, and its group Services:
+
+    kubectl -n node-lb-system rollout status daemonset/node-lb-gateway
+    kubectl -n node-lb-system get services -l app.kubernetes.io/managed-by=node-lb-gateway
+    kubectl get gateways -A
+
 ## Events
 
     kubectl get events --field-selector involvedObject.name=<name>
@@ -42,9 +48,11 @@ Test traffic from another host. Node-local traffic bypasses the prerouting rules
 Do not delete the manifest first. Cleanup happens through reconciliation, and
 shutdown does not flush rules or Service status.
 
-1. Remove every `node-lb.dvjn.dev/group.*` node annotation.
-2. Wait until no managed Service and no `node-lb-*` table remains.
-3. Delete the manifest.
+1. If the gateway is deployed, delete every Gateway of the `node-lb` class,
+   wait until no group Service remains, then delete `deploy/gateway.yaml`.
+2. Remove every `node-lb.dvjn.dev/group.*` node annotation.
+3. Wait until no managed Service and no `node-lb-*` table remains.
+4. Delete the manifest.
 
 List group annotations:
 

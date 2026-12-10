@@ -13,6 +13,7 @@ Follow the [quick start](docs/quick-start.md).
 ## Documentation
 
 - [Configuration](docs/configuration.md)
+- [Gateway](docs/gateway.md)
 - [Operations](docs/operations.md)
 
 ## Development

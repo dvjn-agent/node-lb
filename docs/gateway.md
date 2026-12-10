@@ -1,0 +1,219 @@
+# Gateway
+
+The `gateway` command is a Gateway API implementation for HTTP and HTTPS. It
+runs as the `node-lb-gateway` DaemonSet. Every pod embeds Caddy and serves
+traffic. Node LB exposes the pods on your group addresses through one
+LoadBalancer Service per address group.
+
+## Install
+
+Install the Gateway API standard CRDs, v1.6.3:
+
+    kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.3/standard-install.yaml
+
+Then deploy Node LB and the gateway:
+
+    kubectl apply -f deploy/node-lb.yaml
+    kubectl apply -f deploy/gateway.yaml
+    kubectl -n node-lb-system rollout status daemonset/node-lb-gateway
+
+`deploy/gateway.yaml` creates the GatewayClass `node-lb`, whose controller name
+is `node-lb.dvjn.dev/gateway`. If Node LB runs with `-loadbalancer-class`, set
+the same flag on the gateway.
+
+The gateway pods run on the pod network, as a non-root user, with no added
+capabilities. Schedule them on the nodes that hold group addresses: a node
+advertises its addresses for the gateway only while a ready gateway pod runs on
+it.
+
+## Create a Gateway
+
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: Gateway
+    metadata:
+      name: public
+      namespace: infra
+    spec:
+      gatewayClassName: node-lb
+      infrastructure:
+        labels:
+          node-lb.dvjn.dev/group: default
+      listeners:
+        - name: http
+          protocol: HTTP
+          port: 80
+        - name: https
+          protocol: HTTPS
+          port: 443
+          hostname: app.example.com
+          tls:
+            certificateRefs:
+              - name: app-example-com-tls
+
+The `node-lb.dvjn.dev/group` label under `spec.infrastructure.labels` picks the
+address group. Without it, the Gateway uses the `default` group.
+
+### Gateways that share a group
+
+Gateways in the same group share one address set. Their listeners are treated
+as one set:
+
+- Listeners on one port must use the same protocol and different hostnames.
+- When two listeners collide, the older Gateway keeps the listener. The other
+  listener reports `Conflicted=True` and is not served.
+- A route is served only by the listeners of the Gateways it names, even when
+  another Gateway in the group listens on the same port.
+
+Gateways in different groups never share a Caddy server. A request for one
+Gateway's hostname sent to another group's address gets a 404.
+
+## HTTPS certificates
+
+An HTTPS listener uses the first of its `certificateRefs` that names a Secret
+of type `kubernetes.io/tls` in the Gateway's namespace. With cert-manager,
+create a Certificate whose `secretName` the listener references:
+
+    apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata:
+      name: app-example-com
+      namespace: infra
+    spec:
+      secretName: app-example-com-tls
+      dnsNames: [app.example.com]
+      issuerRef:
+        kind: ClusterIssuer
+        name: letsencrypt
+
+Renewed certificates are served as soon as the Secret changes. The gateway
+never obtains certificates itself.
+
+A listener whose certificate cannot be loaded is not served. Its status shows
+`ResolvedRefs=False` and `Programmed=False`.
+
+A client whose SNI matches none of an HTTPS server's certificates gets one of
+that server's own certificates, and its verification fails. It never gets a
+certificate of a Gateway in another group.
+
+## Routes
+
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: app
+      namespace: infra
+    spec:
+      parentRefs:
+        - name: public
+          sectionName: https
+      hostnames: [app.example.com]
+      rules:
+        - matches:
+            - path:
+                type: PathPrefix
+                value: /
+          backendRefs:
+            - name: app
+              port: 80
+
+Redirect HTTP to HTTPS with a route on the HTTP listener:
+
+    apiVersion: gateway.networking.k8s.io/v1
+    kind: HTTPRoute
+    metadata:
+      name: app-redirect
+      namespace: infra
+    spec:
+      parentRefs:
+        - name: public
+          sectionName: http
+      hostnames: [app.example.com]
+      rules:
+        - filters:
+            - type: RequestRedirect
+              requestRedirect:
+                scheme: https
+                statusCode: 301
+
+Supported:
+
+- `hostnames`, intersected with the listener hostname. Wildcards cover one or
+  more labels.
+- Path matches of type `Exact` and `PathPrefix`. Paths are case-sensitive.
+- The `RequestRedirect` filter, with `path.type: ReplaceFullPath` only.
+- `backendRefs` to Services in the route's namespace, with weights.
+
+A route that uses anything else is refused with `Accepted=False` and reason
+`UnsupportedValue`, rather than served more broadly than written. That covers
+header, query and method matches, regular expression paths, other filters,
+`ReplacePrefixMatch`, backendRef filters, timeouts, retries and session
+persistence.
+
+### Backends
+
+The gateway sends each request to a ready endpoint from the Service's
+EndpointSlices, not to the ClusterIP, so requests on one client connection are
+spread across pods. Equal weights use round robin. Different weights give each
+backendRef its share of requests, whatever its pod count.
+
+An endpoint that fails a connection is skipped for 10 seconds, and the request
+is retried on another endpoint up to two times. HTTP error responses from the
+application are passed to the client.
+
+Backends that are missing, in another namespace or not a Service are left out,
+and the route reports `ResolvedRefs=False`. A rule with no ready endpoint left
+answers 500.
+
+## Status
+
+- GatewayClass: `Accepted=True`. A `parametersRef` is refused with
+  `InvalidParameters`.
+- Gateway:
+  - `Accepted=True`, with reason `ListenersNotValid` when some listeners are not
+    served. `spec.addresses` and `spec.infrastructure.parametersRef` are refused.
+  - `Programmed=True` once Node LB has assigned addresses to the group's
+    Service. Until then `Programmed=False` with reason `AddressNotAssigned`.
+  - `status.addresses` lists the group Service's load-balancer addresses.
+  - Each listener reports `attachedRoutes` and its `Accepted`, `Programmed`,
+    `ResolvedRefs` and `Conflicted` conditions.
+- HTTPRoute: one `status.parents` entry per parentRef that names a Gateway of
+  this class, with `Accepted` and `ResolvedRefs`. Entries of other controllers
+  are kept.
+
+A route with `Accepted=True` on a parent is served by that Gateway.
+
+## external-dns
+
+Run external-dns with `--source=gateway-httproute`. It publishes each accepted
+route's hostnames on its Gateway's `status.addresses`.
+
+## The group Service
+
+For each group with at least one served Gateway, the gateway creates a Service
+named `gw-<group>-<hash>` in `node-lb-system`:
+
+    kubectl -n node-lb-system get services -l app.kubernetes.io/managed-by=node-lb-gateway
+
+- It is a LoadBalancer Service with `externalTrafficPolicy: Local` and no
+  NodePorts. Its selector matches the gateway pods.
+- Its ports are the listener ports of the group's Gateways. Each target port is
+  an internal port from 10000 to 19999 where Caddy listens for that group and
+  port.
+- It carries the `node-lb.dvjn.dev/group` label and lists its Gateways in the
+  `node-lb.dvjn.dev/gateways` annotation. Other infrastructure labels and
+  annotations of the Gateways are not copied.
+- It is deleted when its group has no served Gateway left.
+
+Do not edit it: the elected gateway pod rewrites the fields it owns.
+
+## Limits
+
+- HTTPRoute only. TLSRoute, TCPRoute, UDPRoute and GRPCRoute are not
+  supported.
+- No ReferenceGrant: certificateRefs and backendRefs must be in the namespace of
+  the Gateway or route. Other namespaces are refused with `RefNotPermitted`.
+- The gateway can read every Secret in the cluster, because RBAC cannot filter
+  by Secret type. It caches only `kubernetes.io/tls` Secrets.
+- `spec.tls` and `allowedListeners` on a Gateway are ignored.
+- Caddy serves HTTP/1.1 on HTTP listeners and HTTP/1.1 and HTTP/2 on HTTPS
+  listeners. HTTP/3 is off.
