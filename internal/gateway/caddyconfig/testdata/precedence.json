@@ -1,0 +1,307 @@
+{
+  "admin": {
+    "disabled": true,
+    "config": {
+      "persist": false
+    }
+  },
+  "storage": {
+    "module": "file_system",
+    "root": "/var/lib/node-lb-gateway"
+  },
+  "apps": {
+    "http": {
+      "grace_period": "10s",
+      "servers": {
+        "default:80": {
+          "listen": [
+            ":17443"
+          ],
+          "protocols": [
+            "h1"
+          ],
+          "automatic_https": {
+            "disable": true
+          },
+          "routes": [
+            {
+              "handle": [
+                {
+                  "handler": "subroute",
+                  "routes": [
+                    {
+                      "match": [
+                        {
+                          "host": [
+                            "app.example"
+                          ],
+                          "path_regexp": {
+                            "pattern": "^/api/v1\\.json$"
+                          }
+                        }
+                      ],
+                      "handle": [
+                        {
+                          "handler": "reverse_proxy",
+                          "upstreams": [
+                            {
+                              "dial": "10.0.1.1:8080"
+                            }
+                          ],
+                          "load_balancing": {
+                            "selection_policy": {
+                              "policy": "round_robin"
+                            },
+                            "retries": 2
+                          },
+                          "health_checks": {
+                            "passive": {
+                              "fail_duration": "10s",
+                              "max_fails": 1
+                            }
+                          },
+                          "transport": {
+                            "protocol": "http",
+                            "keep_alive": {
+                              "idle_timeout": "5s"
+                            }
+                          }
+                        }
+                      ],
+                      "terminal": true
+                    },
+                    {
+                      "match": [
+                        {
+                          "host": [
+                            "app.example"
+                          ],
+                          "path_regexp": {
+                            "pattern": "^/api/long(/.*)?$"
+                          }
+                        }
+                      ],
+                      "handle": [
+                        {
+                          "handler": "reverse_proxy",
+                          "upstreams": [
+                            {
+                              "dial": "10.0.1.1:8080"
+                            }
+                          ],
+                          "load_balancing": {
+                            "selection_policy": {
+                              "policy": "round_robin"
+                            },
+                            "retries": 2
+                          },
+                          "health_checks": {
+                            "passive": {
+                              "fail_duration": "10s",
+                              "max_fails": 1
+                            }
+                          },
+                          "transport": {
+                            "protocol": "http",
+                            "keep_alive": {
+                              "idle_timeout": "5s"
+                            }
+                          }
+                        }
+                      ],
+                      "terminal": true
+                    },
+                    {
+                      "match": [
+                        {
+                          "host": [
+                            "app.example"
+                          ],
+                          "path_regexp": {
+                            "pattern": "^/api(/.*)?$"
+                          }
+                        }
+                      ],
+                      "handle": [
+                        {
+                          "handler": "reverse_proxy",
+                          "upstreams": [
+                            {
+                              "dial": "10.0.1.1:8080"
+                            }
+                          ],
+                          "load_balancing": {
+                            "selection_policy": {
+                              "policy": "round_robin"
+                            },
+                            "retries": 2
+                          },
+                          "health_checks": {
+                            "passive": {
+                              "fail_duration": "10s",
+                              "max_fails": 1
+                            }
+                          },
+                          "transport": {
+                            "protocol": "http",
+                            "keep_alive": {
+                              "idle_timeout": "5s"
+                            }
+                          }
+                        }
+                      ],
+                      "terminal": true
+                    },
+                    {
+                      "match": [
+                        {
+                          "host": [
+                            "app.example"
+                          ],
+                          "path_regexp": {
+                            "pattern": "^/api(/.*)?$"
+                          }
+                        }
+                      ],
+                      "handle": [
+                        {
+                          "handler": "reverse_proxy",
+                          "upstreams": [
+                            {
+                              "dial": "10.0.0.1:8080"
+                            },
+                            {
+                              "dial": "10.0.0.2:8080"
+                            }
+                          ],
+                          "load_balancing": {
+                            "selection_policy": {
+                              "policy": "round_robin"
+                            },
+                            "retries": 2
+                          },
+                          "health_checks": {
+                            "passive": {
+                              "fail_duration": "10s",
+                              "max_fails": 1
+                            }
+                          },
+                          "transport": {
+                            "protocol": "http",
+                            "keep_alive": {
+                              "idle_timeout": "5s"
+                            }
+                          }
+                        }
+                      ],
+                      "terminal": true
+                    },
+                    {
+                      "match": [
+                        {
+                          "header_regexp": {
+                            "Host": {
+                              "pattern": "(?i)^[^.:]+(\\.[^.:]+)*\\.example(:\\d+)?$"
+                            }
+                          }
+                        }
+                      ],
+                      "handle": [
+                        {
+                          "handler": "reverse_proxy",
+                          "upstreams": [
+                            {
+                              "dial": "10.0.0.1:8080"
+                            },
+                            {
+                              "dial": "10.0.0.2:8080"
+                            }
+                          ],
+                          "load_balancing": {
+                            "selection_policy": {
+                              "policy": "round_robin"
+                            },
+                            "retries": 2
+                          },
+                          "health_checks": {
+                            "passive": {
+                              "fail_duration": "10s",
+                              "max_fails": 1
+                            }
+                          },
+                          "transport": {
+                            "protocol": "http",
+                            "keep_alive": {
+                              "idle_timeout": "5s"
+                            }
+                          }
+                        }
+                      ],
+                      "terminal": true
+                    },
+                    {
+                      "handle": [
+                        {
+                          "handler": "reverse_proxy",
+                          "upstreams": [
+                            {
+                              "dial": "10.0.0.1:8080"
+                            },
+                            {
+                              "dial": "10.0.0.2:8080"
+                            }
+                          ],
+                          "load_balancing": {
+                            "selection_policy": {
+                              "policy": "round_robin"
+                            },
+                            "retries": 2
+                          },
+                          "health_checks": {
+                            "passive": {
+                              "fail_duration": "10s",
+                              "max_fails": 1
+                            }
+                          },
+                          "transport": {
+                            "protocol": "http",
+                            "keep_alive": {
+                              "idle_timeout": "5s"
+                            }
+                          }
+                        }
+                      ],
+                      "terminal": true
+                    },
+                    {
+                      "handle": [
+                        {
+                          "handler": "static_response",
+                          "status_code": 404
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "terminal": true
+            },
+            {
+              "handle": [
+                {
+                  "handler": "static_response",
+                  "status_code": 404
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "tls": {
+      "disable_ocsp_stapling": true,
+      "disable_storage_check": true,
+      "disable_storage_clean": true
+    }
+  }
+}
