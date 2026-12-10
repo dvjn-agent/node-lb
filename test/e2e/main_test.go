@@ -21,6 +21,8 @@ const (
 	e2eImage      = "ghcr.io/dvjn/node-lb:e2e"
 
 	rolloutTimeout = "180s"
+
+	gatewayAPIVersion = "v1.6.3"
 )
 
 const repoRoot = "../.."
@@ -167,22 +169,38 @@ func deployLoadBalancer() error {
 		return err
 	}
 
-	manifest, err := renderManifest()
-	if err != nil {
+	if err := installGatewayAPI(); err != nil {
 		return err
 	}
-	defer os.Remove(manifest)
-
-	if err := stream("kubectl", "apply", "-f", manifest); err != nil {
-		return err
+	for _, path := range []string{"node-lb.yaml", "gateway.yaml"} {
+		manifest, err := renderManifest(path)
+		if err != nil {
+			return err
+		}
+		err = stream("kubectl", "apply", "-f", manifest)
+		os.Remove(manifest)
+		if err != nil {
+			return err
+		}
 	}
-	for _, workload := range []string{"deployment/node-lb-controller", "daemonset/node-lb-agent"} {
+	for _, workload := range []string{"deployment/node-lb-controller", "daemonset/node-lb-agent", "daemonset/node-lb-gateway"} {
 		if err := stream("kubectl", "-n", "node-lb-system", "rollout", "status",
 			workload, "--timeout="+rolloutTimeout); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func installGatewayAPI() error {
+	url := "https://github.com/kubernetes-sigs/gateway-api/releases/download/" + gatewayAPIVersion + "/standard-install.yaml"
+	if err := stream("kubectl", "apply", "--server-side", "-f", url); err != nil {
+		return err
+	}
+	return stream("kubectl", "wait", "--for", "condition=Established", "--timeout=60s",
+		"crd/gatewayclasses.gateway.networking.k8s.io",
+		"crd/gateways.gateway.networking.k8s.io",
+		"crd/httproutes.gateway.networking.k8s.io")
 }
 
 func preloadAgnhost() error {
@@ -209,19 +227,19 @@ func loadImageArchive(image string, save func(archive string) error) error {
 	return stream("kind", "load", "image-archive", archive.Name(), "--name", clusterName)
 }
 
-func renderManifest() (string, error) {
-	source, err := os.ReadFile(filepath.Join(repoRoot, "deploy", "node-lb.yaml"))
+func renderManifest(name string) (string, error) {
+	source, err := os.ReadFile(filepath.Join(repoRoot, "deploy", name))
 	if err != nil {
 		return "", err
 	}
 	// Fail if tag drift would test a registry image.
 	rendered := strings.ReplaceAll(string(source), manifestImage, e2eImage)
 	if !strings.Contains(rendered, e2eImage) || strings.Contains(rendered, manifestImage) {
-		return "", fmt.Errorf("deploy/node-lb.yaml does not reference %s exclusively: "+
-			"update manifestImage to the tag the manifest carries", manifestImage)
+		return "", fmt.Errorf("deploy/%s does not reference %s exclusively: "+
+			"update manifestImage to the tag the manifest carries", name, manifestImage)
 	}
 
-	file, err := os.CreateTemp("", "e2e-node-lb-*.yaml")
+	file, err := os.CreateTemp("", "e2e-"+strings.TrimSuffix(name, ".yaml")+"-*.yaml")
 	if err != nil {
 		return "", err
 	}
