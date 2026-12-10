@@ -123,23 +123,34 @@ jobs:
         if: always()
         run: mise run e2e-down
 
+  # The image builds alongside the tests; only publishing waits for them.
   container:
     name: container image
-    needs: [check, build, e2e]
-    if: github.event_name != 'push'
     permissions:
       contents: read
     uses: ./.github/workflows/container.yml
     with:
-      push: false
+      export: ${{ github.event_name == 'push' }}
 
   container-publish:
     name: publish container image
-    needs: [check, build, e2e]
+    needs: [check, build, e2e, container]
     if: github.event_name == 'push'
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-    uses: ./.github/workflows/container.yml
-    with:
-      push: true
+    steps:
+      - name: download image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: node-lb-image
+      - name: push tags
+        env:
+          TAGS: ${{ needs.container.outputs.tags }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$REGISTRY_PASSWORD" | skopeo login ghcr.io --username "${{ github.actor }}" --password-stdin
+          while IFS= read -r tag; do
+            [ -n "$tag" ] && skopeo copy --all --preserve-digests oci-archive:node-lb.oci.tar "docker://$tag"
+          done <<< "$TAGS"

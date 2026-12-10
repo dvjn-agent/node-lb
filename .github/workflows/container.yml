@@ -3,8 +3,8 @@ name: container
 on:
   workflow_call:
     inputs:
-      push:
-        description: push the built image to the registry
+      export:
+        description: save the image as an artifact for the publish job
         type: boolean
         default: false
       tags:
@@ -16,6 +16,10 @@ on:
           type=semver,pattern={{version}}
           type=semver,pattern={{major}}.{{minor}}
           type=sha
+    outputs:
+      tags:
+        description: image references to publish, one per line
+        value: ${{ jobs.image.outputs.tags }}
 
 # The caller grants permissions; pull requests remain read-only.
 
@@ -25,6 +29,9 @@ jobs:
     runs-on: ubuntu-latest
     env:
       IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/node-lb
+      ARCHIVE: ${{ github.workspace }}/node-lb.oci.tar
+    outputs:
+      tags: ${{ steps.meta.outputs.tags }}
     steps:
       - name: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,19 +45,23 @@ jobs:
       - name: set up qemu
         uses: docker/setup-qemu-action@96fe6ef7f33517b61c61be40b68a1882f3264fb8 # v4.2.0
       - name: build image
-        id: build
-        uses: redhat-actions/buildah-build@3a51aade9afa17e5c78256bcbe2e1ee08c7b995b # v3.0.2
+        env:
+          LABELS: ${{ steps.meta.outputs.labels }}
+        run: |
+          label_args=()
+          while IFS= read -r label; do
+            [ -n "$label" ] && label_args+=(--label "$label")
+          done <<< "$LABELS"
+          buildah build --platform linux/amd64,linux/arm64 --manifest node-lb \
+            --format oci --file Containerfile "${label_args[@]}" .
+      - name: export image
+        if: inputs.export
+        run: buildah manifest push --all node-lb "oci-archive:$ARCHIVE"
+      - name: upload image
+        if: inputs.export
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          containerfiles: ./Containerfile
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          platforms: linux/amd64, linux/arm64
-          layers: true
-          oci: true
-      - name: push to registry
-        if: inputs.push
-        uses: redhat-actions/push-to-registry@94ade333c38ecc0e60e94785125d9a52ca423b37 # v3.0.0
-        with:
-          tags: ${{ steps.build.outputs.tags }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          name: node-lb-image
+          path: ${{ env.ARCHIVE }}
+          retention-days: 1
+          if-no-files-found: error
