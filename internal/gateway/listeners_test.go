@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
@@ -217,5 +219,50 @@ func TestListenerConflictTieBreaksByName(t *testing.T) {
 	}
 	if l := findListener(t, findGateway(t, m, "apps", "b"), "http"); l.Conflict != "HostnameConflict" {
 		t.Errorf("apps/b = %q, want HostnameConflict", l.Conflict)
+	}
+}
+
+// A Gateway or listener that asks for TLS behaviour this gateway does not
+// implement is refused rather than served with weaker client verification.
+func TestTLSOptionsAreRefused(t *testing.T) {
+	withTLS := gateway("apps", "mtls", "", 0, httpsListener("https", 443, "a.example", "good"))
+	withTLS.Spec.TLS = &gatewayv1.GatewayTLSConfig{Frontend: &gatewayv1.FrontendTLSConfig{
+		Default: gatewayv1.TLSConfig{Validation: &gatewayv1.FrontendTLSValidation{
+			CACertificateRefs: []gatewayv1.ObjectReference{{Kind: "ConfigMap", Name: "ca"}}}}}}
+	options := httpsListener("options", 443, "b.example", "good")
+	options.TLS.Options = map[gatewayv1.AnnotationKey]gatewayv1.AnnotationValue{"example.com/min-version": "1.0"}
+
+	s := Snapshot{
+		GatewayClasses: []gatewayv1.GatewayClass{ourClass()},
+		Secrets:        []corev1.Secret{tlsSecret(t, "apps", "good", "a.example", "b.example")},
+		Gateways:       []gatewayv1.Gateway{withTLS, gateway("apps", "web", "", 1, options, httpListener("http", 80, ""))},
+		HTTPRoutes:     []gatewayv1.HTTPRoute{route("apps", "r", nil, []gatewayv1.ParentReference{parent("", "mtls")})},
+	}
+	m := Resolve(s, testOptions)
+
+	g := findGateway(t, m, "apps", "mtls")
+	if g.Accepted || g.Reason != "ListenersNotValid" || g.Message != "spec.tls is not supported" {
+		t.Errorf("gateway with spec.tls = %v %s %q, want refused naming spec.tls", g.Accepted, g.Reason, g.Message)
+	}
+	status := GatewayStatus(g, nil, false)
+	if c := meta.FindStatusCondition(status.Conditions, "Programmed"); c == nil || c.Status != metav1.ConditionFalse {
+		t.Errorf("Programmed = %+v, want False", c)
+	}
+	if p := findRoute(t, m, "apps", "r").Parents[0]; p.Accepted {
+		t.Error("a route attached to a refused Gateway was accepted")
+	}
+
+	l := findListener(t, findGateway(t, m, "apps", "web"), "options")
+	if l.Supported || l.HoldsPort() || l.Served() {
+		t.Errorf("listener with tls.options should be refused: %+v", l)
+	}
+	ls := listenerStatus(l, true, 2)
+	if c := meta.FindStatusCondition(ls.Conditions, "Accepted"); c == nil || c.Reason != "UnsupportedValue" {
+		t.Errorf("listener Accepted = %+v, want UnsupportedValue", c)
+	}
+
+	ports, _ := AllocatePorts(m, nil, testOptions)
+	if len(m.Groups) != 1 || len(m.Groups[0].Gateways) != 1 || len(ports["default"]) != 1 || ports["default"][443] != 0 {
+		t.Errorf("refused Gateway or listener contributed to the group: groups %+v ports %v", m.Groups, ports)
 	}
 }

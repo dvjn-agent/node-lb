@@ -29,12 +29,20 @@ func resolveListeners(gateway *gatewayv1.Gateway, secrets map[types.NamespacedNa
 		case gatewayv1.HTTPSProtocolType:
 			if spec.TLS != nil && spec.TLS.Mode != nil && *spec.TLS.Mode != gatewayv1.TLSModeTerminate {
 				listener.Supported = false
+				listener.UnsupportedReason = string(gatewayv1.ListenerReasonUnsupportedProtocol)
 				listener.UnsupportedBy = fmt.Sprintf("TLS mode %s is not supported", *spec.TLS.Mode)
+				break
+			}
+			if spec.TLS != nil && len(spec.TLS.Options) > 0 {
+				listener.Supported = false
+				listener.UnsupportedReason = string(gatewayv1.ListenerReasonUnsupportedValue)
+				listener.UnsupportedBy = "tls.options is not supported"
 				break
 			}
 			resolveCertificate(gateway, spec, listener, secrets)
 		default:
 			listener.Supported = false
+			listener.UnsupportedReason = string(gatewayv1.ListenerReasonUnsupportedProtocol)
 			listener.UnsupportedBy = fmt.Sprintf("protocol %s is not supported", spec.Protocol)
 		}
 

@@ -140,14 +140,16 @@ Supported:
 - `hostnames`, intersected with the listener hostname. Wildcards cover one or
   more labels.
 - Path matches of type `Exact` and `PathPrefix`. Paths are case-sensitive.
-- The `RequestRedirect` filter, with `path.type: ReplaceFullPath` only.
+- The `RequestRedirect` filter, with `path.type: ReplaceFullPath` only, scheme
+  `http` or `https`, and status code 301, 302, 303, 307 or 308. The default
+  is 302.
 - `backendRefs` to Services in the route's namespace, with weights.
 
 A route that uses anything else is refused with `Accepted=False` and reason
 `UnsupportedValue`, rather than served more broadly than written. That covers
 header, query and method matches, regular expression paths, other filters,
-`ReplacePrefixMatch`, backendRef filters, timeouts, retries and session
-persistence.
+`ReplacePrefixMatch`, other redirect schemes or status codes, backendRef
+filters, timeouts, retries and session persistence.
 
 ### Backends
 
@@ -171,6 +173,10 @@ answers 500.
 - Gateway:
   - `Accepted=True`, with reason `ListenersNotValid` when some listeners are not
     served. `spec.addresses` and `spec.infrastructure.parametersRef` are refused.
+    A Gateway that sets `spec.tls` is refused with `Accepted=False`, reason
+    `ListenersNotValid`, and is not served.
+  - A listener that sets `tls.options` is refused with `Accepted=False` and
+    reason `UnsupportedValue`.
   - `Programmed=True` once Node LB has assigned addresses to the group's
     Service. Until then `Programmed=False` with reason `AddressNotAssigned`.
   - `status.addresses` lists the group Service's load-balancer addresses.
@@ -214,6 +220,10 @@ Do not edit it: the elected gateway pod rewrites the fields it owns.
   the Gateway or route. Other namespaces are refused with `RefNotPermitted`.
 - The gateway can read every Secret in the cluster, because RBAC cannot filter
   by Secret type. It caches only `kubernetes.io/tls` Secrets.
-- `spec.tls` and `allowedListeners` on a Gateway are ignored.
+- Gateway-level TLS settings (`spec.tls`, such as client certificate
+  validation) and listener `tls.options` are not supported. Such Gateways and
+  listeners are refused rather than served with weaker TLS.
+- ListenerSets are not supported. `spec.allowedListeners` has no effect,
+  because no ListenerSet can attach.
 - Caddy serves HTTP/1.1 on HTTP listeners and HTTP/1.1 and HTTP/2 on HTTPS
   listeners. HTTP/3 is off.

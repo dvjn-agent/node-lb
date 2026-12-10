@@ -74,7 +74,7 @@ func listenerStatus(l *Listener, programmable bool, generation int64) gatewayv1.
 	accepted := condition(string(gatewayv1.ListenerConditionAccepted), true, string(gatewayv1.ListenerReasonAccepted), "", generation)
 	if !l.Supported {
 		accepted = condition(string(gatewayv1.ListenerConditionAccepted), false,
-			string(gatewayv1.ListenerReasonUnsupportedProtocol), l.UnsupportedBy, generation)
+			l.UnsupportedReason, l.UnsupportedBy, generation)
 	}
 
 	conflicted := condition(string(gatewayv1.ListenerConditionConflicted), false, string(gatewayv1.ListenerReasonNoConflicts), "", generation)

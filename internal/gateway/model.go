@@ -45,8 +45,10 @@ type Listener struct {
 	Protocol gatewayv1.ProtocolType
 
 	// Supported is false for protocols and TLS modes this gateway refuses.
-	Supported     bool
-	UnsupportedBy string
+	Supported bool
+	// UnsupportedReason and UnsupportedBy explain an unsupported listener.
+	UnsupportedReason string
+	UnsupportedBy     string
 	// Conflict is the ListenerConditionReason that makes the listener lose
 	// its port, or empty.
 	Conflict string

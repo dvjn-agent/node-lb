@@ -88,6 +88,10 @@ func resolveGateway(gateway *gatewayv1.Gateway, secrets map[types.NamespacedName
 		resolved.Accepted = false
 		resolved.Reason = string(gatewayv1.GatewayReasonInvalidParameters)
 		resolved.Message = "spec.infrastructure.parametersRef is not supported"
+	case gateway.Spec.TLS != nil:
+		resolved.Accepted = false
+		resolved.Reason = string(gatewayv1.GatewayReasonListenersNotValid)
+		resolved.Message = "spec.tls is not supported"
 	}
 	resolved.Listeners = resolveListeners(gateway, secrets)
 	return resolved
