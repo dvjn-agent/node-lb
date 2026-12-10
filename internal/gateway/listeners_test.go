@@ -1,0 +1,221 @@
+package gateway
+
+import (
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/utils/ptr"
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+)
+
+func TestClassAcceptance(t *testing.T) {
+	foreign := ourClass()
+	foreign.Name = "other"
+	foreign.Spec.ControllerName = "example.com/other"
+	withParams := ourClass()
+	withParams.Name = "params"
+	withParams.Spec.ParametersRef = &gatewayv1.ParametersReference{Kind: "ConfigMap", Name: "x"}
+
+	m := Resolve(Snapshot{GatewayClasses: []gatewayv1.GatewayClass{ourClass(), foreign, withParams},
+		Gateways: []gatewayv1.Gateway{func() gatewayv1.Gateway {
+			g := gateway("apps", "under-params", "", 0, httpListener("http", 80, ""))
+			g.Spec.GatewayClassName = "params"
+			return g
+		}()}}, testOptions)
+
+	if len(m.Classes) != 2 || m.Classes["other"] != nil {
+		t.Fatalf("classes = %v, want only node-lb and params", m.Classes)
+	}
+	if c := m.Classes["node-lb"]; !c.Accepted {
+		t.Errorf("node-lb class not accepted: %+v", c)
+	}
+	if c := m.Classes["params"]; c.Accepted || c.Reason != "InvalidParameters" {
+		t.Errorf("params class = %+v, want InvalidParameters", c)
+	}
+	if len(m.Gateways) != 0 {
+		t.Errorf("a Gateway of a refused class was resolved: %v", m.Gateways[0].Key)
+	}
+}
+
+func TestGatewayAcceptance(t *testing.T) {
+	withAddress := gateway("apps", "address", "", 0, httpListener("http", 80, ""))
+	withAddress.Spec.Addresses = []gatewayv1.GatewaySpecAddress{{Value: "192.0.2.1"}}
+	withParams := gateway("apps", "params", "", 1, httpListener("http", 81, ""))
+	withParams.Spec.Infrastructure = &gatewayv1.GatewayInfrastructure{ParametersRef: &gatewayv1.LocalParametersReference{Kind: "ConfigMap", Name: "x"}}
+
+	m := Resolve(Snapshot{GatewayClasses: []gatewayv1.GatewayClass{ourClass()},
+		Gateways: []gatewayv1.Gateway{withAddress, withParams}}, testOptions)
+
+	if g := findGateway(t, m, "apps", "address"); g.Accepted || g.Reason != "UnsupportedAddress" {
+		t.Errorf("gateway with addresses = %v %s, want UnsupportedAddress", g.Accepted, g.Reason)
+	}
+	if g := findGateway(t, m, "apps", "params"); g.Accepted || g.Reason != "InvalidParameters" {
+		t.Errorf("gateway with parametersRef = %v %s, want InvalidParameters", g.Accepted, g.Reason)
+	}
+	if len(m.Groups) != 0 {
+		t.Errorf("refused Gateways formed groups: %v", m.Groups)
+	}
+}
+
+func TestListenerProtocols(t *testing.T) {
+	passthrough := httpsListener("passthrough", 8443, "", "cert")
+	passthrough.TLS.Mode = ptr.To(gatewayv1.TLSModePassthrough)
+	tcp := gatewayv1.Listener{Name: "tcp", Port: 9000, Protocol: gatewayv1.TCPProtocolType}
+
+	m := Resolve(Snapshot{GatewayClasses: []gatewayv1.GatewayClass{ourClass()},
+		Gateways: []gatewayv1.Gateway{gateway("apps", "web", "", 0, httpListener("http", 80, ""), passthrough, tcp)}}, testOptions)
+	g := findGateway(t, m, "apps", "web")
+
+	if l := findListener(t, g, "http"); !l.Served() {
+		t.Errorf("HTTP listener not served: %+v", l)
+	}
+	for _, name := range []string{"passthrough", "tcp"} {
+		if l := findListener(t, g, name); l.Supported || l.Served() || l.HoldsPort() {
+			t.Errorf("listener %s should be unsupported: %+v", name, l)
+		}
+	}
+	if got := m.Groups[0].Ports; len(got) != 1 || got[0] != 80 {
+		t.Errorf("group ports = %v, want only 80", got)
+	}
+}
+
+func TestListenerCertificates(t *testing.T) {
+	good := tlsSecret(t, "apps", "good", "a.example")
+	opaque := tlsSecret(t, "apps", "opaque", "a.example")
+	opaque.Type = corev1.SecretTypeOpaque
+	broken := tlsSecret(t, "apps", "broken", "a.example")
+	broken.Data[corev1.TLSPrivateKeyKey] = []byte("not a key")
+	elsewhere := tlsSecret(t, "other", "good", "a.example")
+
+	crossNamespace := httpsListener("cross", 443, "c.example", "good")
+	crossNamespace.TLS.CertificateRefs[0].Namespace = ptr.To(gatewayv1.Namespace("other"))
+	wrongKind := httpsListener("kind", 443, "d.example", "good")
+	wrongKind.TLS.CertificateRefs[0].Kind = ptr.To(gatewayv1.Kind("ConfigMap"))
+	noRefs := httpsListener("norefs", 443, "e.example", "good")
+	noRefs.TLS.CertificateRefs = nil
+	fallback := httpsListener("fallback", 443, "f.example", "missing")
+	fallback.TLS.CertificateRefs = append(fallback.TLS.CertificateRefs, gatewayv1.SecretObjectReference{Name: "good"})
+
+	m := Resolve(Snapshot{
+		GatewayClasses: []gatewayv1.GatewayClass{ourClass()},
+		Secrets:        []corev1.Secret{good, opaque, broken, elsewhere},
+		Gateways: []gatewayv1.Gateway{gateway("apps", "web", "", 0,
+			httpsListener("good", 443, "a.example", "good"),
+			httpsListener("missing", 443, "b.example", "missing"),
+			httpsListener("opaque", 443, "g.example", "opaque"),
+			httpsListener("broken", 443, "h.example", "broken"),
+			crossNamespace, wrongKind, noRefs, fallback,
+		)},
+	}, testOptions)
+	g := findGateway(t, m, "apps", "web")
+
+	tests := map[string]string{
+		"good": "", "fallback": "",
+		"missing": "InvalidCertificateRef", "opaque": "InvalidCertificateRef", "broken": "InvalidCertificateRef",
+		"kind": "InvalidCertificateRef", "norefs": "InvalidCertificateRef", "cross": "RefNotPermitted",
+	}
+	for name, want := range tests {
+		l := findListener(t, g, name)
+		if l.CertReason != want {
+			t.Errorf("listener %s cert reason = %q (%s), want %q", name, l.CertReason, l.CertMessage, want)
+		}
+		if want == "" && (l.Certificate == nil || l.Certificate.Tag != "apps/web/"+name || !l.Served()) {
+			t.Errorf("listener %s should be served with tag apps/web/%s: %+v", name, name, l.Certificate)
+		}
+		if want != "" && (l.Certificate != nil || l.Served() || !l.HoldsPort()) {
+			t.Errorf("listener %s with an unusable certificate must hold its port but not be served", name)
+		}
+	}
+}
+
+func TestListenerRouteKinds(t *testing.T) {
+	mixed := httpListener("mixed", 80, "a.example")
+	mixed.AllowedRoutes = &gatewayv1.AllowedRoutes{Kinds: []gatewayv1.RouteGroupKind{{Kind: "HTTPRoute"}, {Kind: "TCPRoute"}}}
+	foreign := httpListener("foreign", 80, "b.example")
+	foreign.AllowedRoutes = &gatewayv1.AllowedRoutes{Kinds: []gatewayv1.RouteGroupKind{{Kind: "GRPCRoute"}}}
+
+	m := Resolve(Snapshot{GatewayClasses: []gatewayv1.GatewayClass{ourClass()},
+		Gateways: []gatewayv1.Gateway{gateway("apps", "web", "", 0, mixed, foreign)}}, testOptions)
+	g := findGateway(t, m, "apps", "web")
+
+	if l := findListener(t, g, "mixed"); !l.InvalidKinds || !l.HTTPRouteAllowed || !l.Served() {
+		t.Errorf("mixed kinds: %+v, want InvalidKinds and still serving HTTPRoute", l)
+	}
+	if l := findListener(t, g, "foreign"); !l.InvalidKinds || l.HTTPRouteAllowed || l.Served() {
+		t.Errorf("foreign kinds: %+v, want InvalidKinds and not served", l)
+	}
+}
+
+func TestListenerConflictsInsideAGateway(t *testing.T) {
+	m := Resolve(Snapshot{GatewayClasses: []gatewayv1.GatewayClass{ourClass()},
+		Gateways: []gatewayv1.Gateway{gateway("apps", "web", "", 0,
+			httpListener("http", 8000, ""),
+			httpsListener("https", 8000, "", "cert"),
+			httpListener("other", 80, ""),
+		)}}, testOptions)
+	g := findGateway(t, m, "apps", "web")
+	for _, name := range []string{"http", "https"} {
+		if l := findListener(t, g, name); l.Conflict != "ProtocolConflict" || l.HoldsPort() {
+			t.Errorf("listener %s conflict = %q, want ProtocolConflict", name, l.Conflict)
+		}
+	}
+	if l := findListener(t, g, "other"); l.Conflict != "" {
+		t.Errorf("unrelated listener conflicted: %q", l.Conflict)
+	}
+}
+
+func TestListenerConflictsAcrossAGroup(t *testing.T) {
+	m := Resolve(Snapshot{GatewayClasses: []gatewayv1.GatewayClass{ourClass()},
+		Gateways: []gatewayv1.Gateway{
+			gateway("apps", "younger", "", 10,
+				httpListener("same-host", 80, "a.example"),
+				httpListener("other-host", 80, "b.example"),
+				httpsListener("protocol", 8080, "", "cert")),
+			gateway("apps", "older", "", 1,
+				httpListener("http", 80, "a.example"),
+				httpListener("alt", 8080, "")),
+			gateway("apps", "elsewhere", "internal", 20,
+				httpListener("http", 80, "a.example")),
+		}}, testOptions)
+
+	older := findGateway(t, m, "apps", "older")
+	for _, l := range older.Listeners {
+		if l.Conflict != "" {
+			t.Errorf("older Gateway's listener %s lost: %s", l.Name, l.Conflict)
+		}
+	}
+	younger := findGateway(t, m, "apps", "younger")
+	if l := findListener(t, younger, "same-host"); l.Conflict != "HostnameConflict" {
+		t.Errorf("same hostname on a shared port: %q, want HostnameConflict", l.Conflict)
+	}
+	if l := findListener(t, younger, "other-host"); l.Conflict != "" {
+		t.Errorf("distinct hostname on a shared port conflicted: %q", l.Conflict)
+	}
+	if l := findListener(t, younger, "protocol"); l.Conflict != "ProtocolConflict" {
+		t.Errorf("other protocol on a shared port: %q, want ProtocolConflict", l.Conflict)
+	}
+	if l := findListener(t, findGateway(t, m, "apps", "elsewhere"), "http"); l.Conflict != "" {
+		t.Errorf("a Gateway in another group conflicted: %q", l.Conflict)
+	}
+
+	if len(m.Groups) != 2 || m.Groups[0].Name != "default" || m.Groups[1].Name != "internal" {
+		t.Fatalf("groups = %+v, want default then internal", m.Groups)
+	}
+	if got := m.Groups[0].Ports; len(got) != 2 || got[0] != 80 || got[1] != 8080 {
+		t.Errorf("default group ports = %v, want [80 8080]", got)
+	}
+}
+
+func TestListenerConflictTieBreaksByName(t *testing.T) {
+	m := Resolve(Snapshot{GatewayClasses: []gatewayv1.GatewayClass{ourClass()},
+		Gateways: []gatewayv1.Gateway{
+			gateway("apps", "b", "", 0, httpListener("http", 80, "")),
+			gateway("apps", "a", "", 0, httpListener("http", 80, "")),
+		}}, testOptions)
+	if l := findListener(t, findGateway(t, m, "apps", "a"), "http"); l.Conflict != "" {
+		t.Errorf("apps/a lost a tie it should win: %q", l.Conflict)
+	}
+	if l := findListener(t, findGateway(t, m, "apps", "b"), "http"); l.Conflict != "HostnameConflict" {
+		t.Errorf("apps/b = %q, want HostnameConflict", l.Conflict)
+	}
+}
