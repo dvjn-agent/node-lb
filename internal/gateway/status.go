@@ -40,6 +40,9 @@ func GatewayStatus(g *Gateway, service *corev1.Service, exhausted bool) gatewayv
 	case exhausted:
 		programmed = condition(string(gatewayv1.GatewayConditionProgrammed), false,
 			string(gatewayv1.GatewayReasonNoResources), "no free internal port is left for this Gateway's group", generation)
+	case !g.Served():
+		programmed = condition(string(gatewayv1.GatewayConditionProgrammed), false,
+			string(gatewayv1.GatewayReasonInvalid), "no listener of this Gateway is served", generation)
 	case service == nil || len(service.Status.LoadBalancer.Ingress) == 0:
 		programmed = condition(string(gatewayv1.GatewayConditionProgrammed), false,
 			string(gatewayv1.GatewayReasonAddressNotAssigned), "node-lb has not assigned an address to the group's Service", generation)
@@ -79,8 +82,7 @@ func listenerStatus(l *Listener, programmable bool, generation int64) gatewayv1.
 
 	conflicted := condition(string(gatewayv1.ListenerConditionConflicted), false, string(gatewayv1.ListenerReasonNoConflicts), "", generation)
 	if l.Conflict != "" {
-		conflicted = condition(string(gatewayv1.ListenerConditionConflicted), true, l.Conflict,
-			"an older listener in this Gateway's node-lb group uses this port", generation)
+		conflicted = condition(string(gatewayv1.ListenerConditionConflicted), true, l.Conflict, l.ConflictMessage, generation)
 	}
 
 	resolved := condition(string(gatewayv1.ListenerConditionResolvedRefs), true, string(gatewayv1.ListenerReasonResolvedRefs), "", generation)

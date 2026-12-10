@@ -106,14 +106,23 @@ func checkCertificateRef(gateway *gatewayv1.Gateway, ref gatewayv1.SecretObjectR
 }
 
 type portClaim struct {
-	protocol  gatewayv1.ProtocolType
-	hostnames map[string]bool
+	protocol gatewayv1.ProtocolType
+	gateway  *Gateway
+	held     []heldHostname
+}
+
+type heldHostname struct {
+	hostname string
+	gateway  *Gateway
 }
 
 // assignConflicts treats the listeners of a group's Gateways as one set.
-// Inside a Gateway a conflict marks every listener involved; across Gateways
-// the older Gateway keeps the port and hostname.
-func assignConflicts(gateways []*Gateway) {
+// Inside a Gateway, listeners on one port conflict only on a different
+// protocol or an identical hostname, as Gateway API defines. Across
+// Gateways, the older Gateway keeps the port, and a newer Gateway's listener
+// also loses when its hostname overlaps one the older Gateway holds, since
+// one Caddy server could not tell their requests apart.
+func assignConflicts(gateways []*Gateway, group string) {
 	claims := map[int32]*portClaim{}
 	for _, gateway := range gateways {
 		for _, listener := range gateway.Listeners {
@@ -126,20 +135,33 @@ func assignConflicts(gateways []*Gateway) {
 				}
 				if other.Protocol != listener.Protocol {
 					listener.Conflict = string(gatewayv1.ListenerReasonProtocolConflict)
+					listener.ConflictMessage = fmt.Sprintf("listener %s of this Gateway uses port %d with protocol %s", other.Name, other.Port, other.Protocol)
 					break
 				}
 				if other.Hostname == listener.Hostname {
 					listener.Conflict = string(gatewayv1.ListenerReasonHostnameConflict)
+					listener.ConflictMessage = fmt.Sprintf("listener %s of this Gateway uses port %d with the same hostname", other.Name, other.Port)
 				}
 			}
 			if listener.Conflict != "" {
 				continue
 			}
-			if claim := claims[listener.Port]; claim != nil {
-				if claim.protocol != listener.Protocol {
-					listener.Conflict = string(gatewayv1.ListenerReasonProtocolConflict)
-				} else if claim.hostnames[listener.Hostname] {
+			claim := claims[listener.Port]
+			if claim == nil {
+				continue
+			}
+			if claim.protocol != listener.Protocol {
+				listener.Conflict = string(gatewayv1.ListenerReasonProtocolConflict)
+				listener.ConflictMessage = fmt.Sprintf("older Gateway %s in node-lb group %s uses port %d with protocol %s",
+					claim.gateway.Key, group, listener.Port, claim.protocol)
+				continue
+			}
+			for _, held := range claim.held {
+				if hostnamesOverlap(held.hostname, listener.Hostname) {
 					listener.Conflict = string(gatewayv1.ListenerReasonHostnameConflict)
+					listener.ConflictMessage = fmt.Sprintf("older Gateway %s in node-lb group %s serves an overlapping hostname on port %d",
+						held.gateway.Key, group, listener.Port)
+					break
 				}
 			}
 		}
@@ -149,10 +171,10 @@ func assignConflicts(gateways []*Gateway) {
 			}
 			claim := claims[listener.Port]
 			if claim == nil {
-				claim = &portClaim{protocol: listener.Protocol, hostnames: map[string]bool{}}
+				claim = &portClaim{protocol: listener.Protocol, gateway: gateway}
 				claims[listener.Port] = claim
 			}
-			claim.hostnames[listener.Hostname] = true
+			claim.held = append(claim.held, heldHostname{hostname: listener.Hostname, gateway: gateway})
 		}
 	}
 }

@@ -28,7 +28,7 @@
               "match": [
                 {
                   "host": [
-                    "shop.example"
+                    "api.example"
                   ]
                 }
               ],
@@ -40,7 +40,73 @@
                       "match": [
                         {
                           "host": [
-                            "shop.example"
+                            "api.example"
+                          ]
+                        }
+                      ],
+                      "handle": [
+                        {
+                          "handler": "reverse_proxy",
+                          "upstreams": [
+                            {
+                              "dial": "10.0.0.1:8080"
+                            },
+                            {
+                              "dial": "10.0.0.2:8080"
+                            }
+                          ],
+                          "load_balancing": {
+                            "selection_policy": {
+                              "policy": "round_robin"
+                            },
+                            "retries": 2
+                          },
+                          "health_checks": {
+                            "passive": {
+                              "fail_duration": "10s",
+                              "max_fails": 1
+                            }
+                          },
+                          "transport": {
+                            "protocol": "http",
+                            "keep_alive": {
+                              "idle_timeout": "5s"
+                            }
+                          }
+                        }
+                      ],
+                      "terminal": true
+                    },
+                    {
+                      "handle": [
+                        {
+                          "handler": "static_response",
+                          "status_code": 404
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "terminal": true
+            },
+            {
+              "match": [
+                {
+                  "host": [
+                    "shop.test"
+                  ]
+                }
+              ],
+              "handle": [
+                {
+                  "handler": "subroute",
+                  "routes": [
+                    {
+                      "match": [
+                        {
+                          "host": [
+                            "shop.test"
                           ],
                           "path_regexp": {
                             "pattern": "^/cart(/.*)?$"
@@ -123,58 +189,6 @@
                           "upstreams": [
                             {
                               "dial": "10.0.1.1:8080"
-                            }
-                          ],
-                          "load_balancing": {
-                            "selection_policy": {
-                              "policy": "round_robin"
-                            },
-                            "retries": 2
-                          },
-                          "health_checks": {
-                            "passive": {
-                              "fail_duration": "10s",
-                              "max_fails": 1
-                            }
-                          },
-                          "transport": {
-                            "protocol": "http",
-                            "keep_alive": {
-                              "idle_timeout": "5s"
-                            }
-                          }
-                        }
-                      ],
-                      "terminal": true
-                    },
-                    {
-                      "handle": [
-                        {
-                          "handler": "static_response",
-                          "status_code": 404
-                        }
-                      ]
-                    }
-                  ]
-                }
-              ],
-              "terminal": true
-            },
-            {
-              "handle": [
-                {
-                  "handler": "subroute",
-                  "routes": [
-                    {
-                      "handle": [
-                        {
-                          "handler": "reverse_proxy",
-                          "upstreams": [
-                            {
-                              "dial": "10.0.0.1:8080"
-                            },
-                            {
-                              "dial": "10.0.0.2:8080"
                             }
                           ],
                           "load_balancing": {

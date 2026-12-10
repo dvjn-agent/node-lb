@@ -124,7 +124,7 @@ func groupGateways(gateways []*Gateway) []*Group {
 		group.Gateways = append(group.Gateways, gateway)
 	}
 	for _, group := range groups {
-		assignConflicts(group.Gateways)
+		assignConflicts(group.Gateways, group.Name)
 		for _, gateway := range group.Gateways {
 			for _, listener := range gateway.Listeners {
 				if listener.HoldsPort() && !slices.Contains(group.Ports, listener.Port) {

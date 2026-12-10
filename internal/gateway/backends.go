@@ -97,17 +97,17 @@ type pool struct {
 	endpoints []netip.AddrPort
 }
 
-// balance spreads requests per endpoint so that each backendRef receives its
-// weight's share, whatever its endpoint count.
+// balance spreads requests per endpoint so that each backendRef receives
+// weight/(sum of weights) of them, whatever its endpoint count.
 func balance(pools []pool) ([]Upstream, bool) {
 	if len(pools) == 0 {
 		return nil, false
 	}
-	equal := true
+	uniform := true
 	for _, p := range pools {
-		equal = equal && p.weight == pools[0].weight
+		uniform = uniform && p.weight == pools[0].weight && len(p.endpoints) == len(pools[0].endpoints)
 	}
-	if equal {
+	if uniform {
 		var addrs []netip.AddrPort
 		for _, p := range pools {
 			addrs = append(addrs, p.endpoints...)

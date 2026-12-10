@@ -44,7 +44,9 @@ func DesiredService(group *Group, ports map[int32]int32, o Options) *corev1.Serv
 	}
 	var members []string
 	for _, gateway := range group.Gateways {
-		members = append(members, gateway.Key.String())
+		if gateway.Served() {
+			members = append(members, gateway.Key.String())
+		}
 	}
 	slices.Sort(members)
 

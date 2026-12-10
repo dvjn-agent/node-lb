@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,6 +103,27 @@ func TestGatewayStatus(t *testing.T) {
 	wantCondition(t, "refused", refusedStatus.Conditions, "Programmed", metav1.ConditionFalse, "Invalid", 2)
 	if refusedStatus.Addresses != nil {
 		t.Errorf("a refused Gateway got addresses %+v", refusedStatus.Addresses)
+	}
+}
+
+func TestGatewayWithoutAServedListener(t *testing.T) {
+	m := Resolve(Snapshot{GatewayClasses: []gatewayv1.GatewayClass{ourClass()},
+		Gateways: []gatewayv1.Gateway{
+			gateway("apps", "holder", "", 0, httpListener("http", 80, "")),
+			gateway("apps", "shadowed", "", 1, httpListener("http", 80, "a.example")),
+		}}, testOptions)
+	svc := groupService("default", map[int32]int32{80: 10080})
+	svc.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{IP: "192.0.2.10"}}
+
+	status := GatewayStatus(findGateway(t, m, "apps", "shadowed"), &svc, false)
+	wantCondition(t, "shadowed", status.Conditions, "Accepted", metav1.ConditionTrue, "ListenersNotValid", 2)
+	wantCondition(t, "shadowed", status.Conditions, "Programmed", metav1.ConditionFalse, "Invalid", 2)
+	if status.Addresses != nil {
+		t.Errorf("a Gateway serving nothing got addresses %+v", status.Addresses)
+	}
+	desired := DesiredService(m.Groups[0], map[int32]int32{80: 10080}, testOptions)
+	if got := desired.Annotations[GatewaysAnnotation]; got != "apps/holder" {
+		t.Errorf("members annotation = %q, want only apps/holder", got)
 	}
 }
 
@@ -218,7 +240,7 @@ func externalDNSView(gateways []gatewayv1.Gateway, routes []gatewayv1.HTTPRoute,
 					if l.Hostname != nil {
 						listenerHost = string(*l.Hostname)
 					}
-					for _, host := range intersectHostnames(listenerHost, r.Spec.Hostnames) {
+					for _, host := range externalDNSHostnames(listenerHost, r.Spec.Hostnames) {
 						if host == "" {
 							continue
 						}
@@ -237,6 +259,32 @@ func externalDNSView(gateways []gatewayv1.Gateway, routes []gatewayv1.HTTPRoute,
 		return compareStrings(a.target, b.target)
 	})
 	return slices.Compact(records)
+}
+
+// externalDNSHostnames intersects route hostnames with a listener hostname
+// independently of the production code: a wildcard matches any name that
+// ends with its suffix after at least one more label.
+func externalDNSHostnames(listener string, route []gatewayv1.Hostname) []string {
+	matches := func(pattern, name string) bool {
+		if !strings.HasPrefix(pattern, "*.") {
+			return false
+		}
+		return strings.HasSuffix(name, pattern[1:]) && len(name) > len(pattern)-1
+	}
+	if len(route) == 0 {
+		return []string{listener}
+	}
+	var out []string
+	for _, raw := range route {
+		host := string(raw)
+		switch {
+		case listener == "", host == listener, matches(listener, host):
+			out = append(out, host)
+		case matches(host, listener):
+			out = append(out, listener)
+		}
+	}
+	return out
 }
 
 func compareStrings(a, b string) int {

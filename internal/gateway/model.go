@@ -38,6 +38,20 @@ type Gateway struct {
 	Listeners []*Listener
 }
 
+// Served reports whether the Gateway is accepted and serves at least one
+// listener.
+func (g *Gateway) Served() bool {
+	if !g.Accepted {
+		return false
+	}
+	for _, listener := range g.Listeners {
+		if listener.Served() {
+			return true
+		}
+	}
+	return false
+}
+
 type Listener struct {
 	Name     gatewayv1.SectionName
 	Hostname string
@@ -51,7 +65,8 @@ type Listener struct {
 	UnsupportedBy     string
 	// Conflict is the ListenerConditionReason that makes the listener lose
 	// its port, or empty.
-	Conflict string
+	Conflict        string
+	ConflictMessage string
 	// CertReason is the ListenerConditionReason for an unusable certificate,
 	// or empty.
 	CertReason  string

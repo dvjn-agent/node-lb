@@ -30,6 +30,12 @@ func intersectHostnames(listener string, route []gatewayv1.Hostname) []string {
 	return slices.Compact(hosts)
 }
 
+// hostnamesOverlap reports whether some request hostname matches both
+// listener hostnames. An empty hostname matches every request.
+func hostnamesOverlap(a, b string) bool {
+	return a == "" || b == "" || a == b || covers(a, b) || covers(b, a)
+}
+
 // covers reports whether wildcard matches host, which may itself be a
 // wildcard. A wildcard stands for one or more labels.
 func covers(wildcard, host string) bool {

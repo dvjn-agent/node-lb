@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -157,8 +158,8 @@ func TestListenerConflictsInsideAGateway(t *testing.T) {
 		)}}, testOptions)
 	g := findGateway(t, m, "apps", "web")
 	for _, name := range []string{"http", "https"} {
-		if l := findListener(t, g, name); l.Conflict != "ProtocolConflict" || l.HoldsPort() {
-			t.Errorf("listener %s conflict = %q, want ProtocolConflict", name, l.Conflict)
+		if l := findListener(t, g, name); l.Conflict != "ProtocolConflict" || l.HoldsPort() || !strings.Contains(l.ConflictMessage, "of this Gateway") {
+			t.Errorf("listener %s conflict = %q (%s), want ProtocolConflict inside this Gateway", name, l.Conflict, l.ConflictMessage)
 		}
 	}
 	if l := findListener(t, g, "other"); l.Conflict != "" {
@@ -205,6 +206,52 @@ func TestListenerConflictsAcrossAGroup(t *testing.T) {
 	}
 	if got := m.Groups[0].Ports; len(got) != 2 || got[0] != 80 || got[1] != 8080 {
 		t.Errorf("default group ports = %v, want [80 8080]", got)
+	}
+}
+
+func TestListenerHostnameOverlapAcrossAGroup(t *testing.T) {
+	tests := []struct {
+		name, older, newer string
+		conflict           bool
+	}{
+		{"catch-all then specific", "", "a.example", true},
+		{"specific then catch-all", "a.example", "", true},
+		{"wildcard then specific", "*.example", "a.example", true},
+		{"specific then wildcard", "a.b.example", "*.example", true},
+		{"wildcard then narrower wildcard", "*.example", "*.a.example", true},
+		{"disjoint wildcards", "*.a.example", "*.b.example", false},
+		{"disjoint hostnames", "a.example", "b.example", false},
+		{"wildcard and its apex", "*.example", "example", false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			m := Resolve(Snapshot{GatewayClasses: []gatewayv1.GatewayClass{ourClass()},
+				Gateways: []gatewayv1.Gateway{
+					gateway("apps", "newer", "", 5, httpListener("http", 80, test.newer)),
+					gateway("apps", "older", "", 1, httpListener("http", 80, test.older)),
+				}}, testOptions)
+			if l := findListener(t, findGateway(t, m, "apps", "older"), "http"); l.Conflict != "" {
+				t.Errorf("the older Gateway lost: %s", l.Conflict)
+			}
+			l := findListener(t, findGateway(t, m, "apps", "newer"), "http")
+			if got := l.Conflict == "HostnameConflict"; got != test.conflict {
+				t.Errorf("newer listener conflict = %q (%s), want conflicted %v", l.Conflict, l.ConflictMessage, test.conflict)
+			}
+			if test.conflict && (l.Served() || !strings.Contains(l.ConflictMessage, "older Gateway apps/older")) {
+				t.Errorf("conflicted listener served %v, message %q", l.Served(), l.ConflictMessage)
+			}
+		})
+	}
+}
+
+func TestListenerOverlapInsideAGatewayIsAllowed(t *testing.T) {
+	m := Resolve(Snapshot{GatewayClasses: []gatewayv1.GatewayClass{ourClass()},
+		Gateways: []gatewayv1.Gateway{gateway("apps", "web", "", 0,
+			httpListener("any", 80, ""), httpListener("wild", 80, "*.example"), httpListener("exact", 80, "a.example"))}}, testOptions)
+	for _, l := range findGateway(t, m, "apps", "web").Listeners {
+		if l.Conflict != "" {
+			t.Errorf("listener %s conflicted inside one Gateway: %s", l.Name, l.Conflict)
+		}
 	}
 }
 

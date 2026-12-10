@@ -184,14 +184,16 @@ func goldenScenarios(t *testing.T) map[string]gateway.Snapshot {
 		"shared-port-listeners": backends(gateway.Snapshot{
 			Gateways: []gatewayv1.Gateway{
 				gw("one", "", 0,
-					listener("any", gatewayv1.HTTPProtocolType, 80, "", ""),
-					listener("wild", gatewayv1.HTTPProtocolType, 80, "*.example", "")),
-				gw("two", "", 1, listener("exact", gatewayv1.HTTPProtocolType, 80, "shop.example", "")),
+					listener("wild", gatewayv1.HTTPProtocolType, 80, "*.example", ""),
+					listener("exact", gatewayv1.HTTPProtocolType, 80, "api.example", "")),
+				gw("two", "", 1, listener("shop", gatewayv1.HTTPProtocolType, 80, "shop.test", "")),
+				gw("shadowed", "", 2, listener("any", gatewayv1.HTTPProtocolType, 80, "", "")),
 			},
 			HTTPRoutes: []gatewayv1.HTTPRoute{
-				httpRoute("catch-all", 0, nil, []string{"one/any"}, rule("", "", toBackend("web", 1))),
 				httpRoute("wild", 0, nil, []string{"one/wild"}, rule("", "", toBackend("api", 1))),
+				httpRoute("api", 0, nil, []string{"one/exact"}, rule("", "", toBackend("web", 1))),
 				httpRoute("shop", 0, nil, []string{"two"}, rule(gatewayv1.PathMatchPathPrefix, "/cart", toBackend("web", 1))),
+				httpRoute("catch-all", 0, nil, []string{"shadowed"}, rule("", "", toBackend("empty", 1))),
 			},
 		}),
 		"precedence": backends(gateway.Snapshot{

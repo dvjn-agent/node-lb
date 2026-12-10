@@ -136,8 +136,8 @@ func TestBackendWeights(t *testing.T) {
 		backendRule(weighted("one", 3), weighted("three", 1)),
 	)
 
-	if rule := r.Rules[0]; rule.Weighted || len(rule.Upstreams) != 4 {
-		t.Errorf("equal weights: weighted %v upstreams %v, want plain round robin over 4", rule.Weighted, dials(rule.Upstreams))
+	if rule := r.Rules[0]; !rule.Weighted || !slices.Equal(weights(rule.Upstreams), []int{3, 1, 1, 1}) {
+		t.Errorf("default weights with 1 and 3 pods = %v, want [3 1 1 1] so each backendRef gets half", weights(rule.Upstreams))
 	}
 	if rule := r.Rules[1]; !rule.Weighted || !slices.Equal(weights(rule.Upstreams), []int{3, 3, 3, 3}) {
 		t.Errorf("weights 1:3 with 1 and 3 pods = %v, want [3 3 3 3]", weights(rule.Upstreams))
@@ -153,7 +153,22 @@ func TestBackendWeights(t *testing.T) {
 	}
 }
 
-func TestBalanceEqualWeightsSpreadPerBackend(t *testing.T) {
+func TestBalanceUniformPoolsUseRoundRobin(t *testing.T) {
+	addr := func(s string) netip.AddrPort { return netip.MustParseAddrPort(s) }
+	upstreams, weighted := balance([]pool{
+		{weight: 2, endpoints: []netip.AddrPort{addr("10.0.0.1:80"), addr("10.0.0.2:80")}},
+		{weight: 2, endpoints: []netip.AddrPort{addr("10.0.0.3:80"), addr("10.0.0.4:80")}},
+	})
+	if weighted || len(upstreams) != 4 {
+		t.Errorf("equal weights and pod counts: weighted %v upstreams %v, want plain round robin over 4", weighted, dials(upstreams))
+	}
+	single, weighted := balance([]pool{{weight: 5, endpoints: []netip.AddrPort{addr("10.0.0.1:80"), addr("10.0.0.2:80")}}})
+	if weighted || len(single) != 2 {
+		t.Errorf("one backendRef: weighted %v upstreams %v, want plain round robin", weighted, dials(single))
+	}
+}
+
+func TestBalanceWeightsSpreadPerBackend(t *testing.T) {
 	addr := func(s string) netip.AddrPort { return netip.MustParseAddrPort(s) }
 	upstreams, weighted := balance([]pool{
 		{weight: 1, endpoints: []netip.AddrPort{addr("10.0.0.1:80")}},

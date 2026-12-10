@@ -126,6 +126,19 @@ func TestRouteAttachment(t *testing.T) {
 	}
 }
 
+func TestRouteCountsOncePerListener(t *testing.T) {
+	m := Resolve(attachSnapshot(t,
+		route("infra", "twice", []string{"a.example"}, []gatewayv1.ParentReference{parent("", "shared"), section(parent("", "shared"), "same")}),
+	), testOptions)
+	l := findListener(t, findGateway(t, m, "infra", "shared"), "same")
+	if len(l.Routes) != 1 {
+		t.Errorf("a route named twice is attached %d times, want once", len(l.Routes))
+	}
+	if r := findRoute(t, m, "infra", "twice"); len(r.Parents) != 2 || !r.Parents[0].Accepted || !r.Parents[1].Accepted {
+		t.Errorf("parents = %+v, want both accepted", r.Parents)
+	}
+}
+
 // Invariant: a route is accepted on a parent exactly when it is attached to
 // one of that parent's served listeners, so status and serving agree.
 func TestAcceptedRoutesAreExactlyTheAttachedRoutes(t *testing.T) {

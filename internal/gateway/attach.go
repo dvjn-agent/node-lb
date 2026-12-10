@@ -60,7 +60,7 @@ func attach(route *Route, parent *Parent, gateway *Gateway, namespaceLabels map[
 		return
 	}
 
-	var matched, programmed, allowed []*Listener
+	var matched, allowed []*Listener
 	for _, listener := range gateway.Listeners {
 		if parent.Ref.SectionName != nil && *parent.Ref.SectionName != listener.Name {
 			continue
@@ -69,23 +69,12 @@ func attach(route *Route, parent *Parent, gateway *Gateway, namespaceLabels map[
 			continue
 		}
 		matched = append(matched, listener)
-		if !listener.HoldsPort() || listener.CertReason != "" {
-			continue
-		}
-		programmed = append(programmed, listener)
-		if listener.HTTPRouteAllowed && namespaceAllowed(listener.allowed, route.Key.Namespace, gateway.Key.Namespace, namespaceLabels) {
+		if listener.Served() && namespaceAllowed(listener.allowed, route.Key.Namespace, gateway.Key.Namespace, namespaceLabels) {
 			allowed = append(allowed, listener)
 		}
 	}
-	switch {
-	case len(matched) == 0:
-		refuse(gatewayv1.RouteReasonNoMatchingParent, "no listener matches the parentRef's sectionName and port")
-		return
-	case len(programmed) == 0:
-		refuse(gatewayv1.RouteReasonNoMatchingParent, "no matching listener is programmed")
-		return
-	case len(allowed) == 0:
-		refuse(gatewayv1.RouteReasonNotAllowedByListeners, "no matching listener allows this route")
+	if len(allowed) == 0 {
+		refuse(attachRefusal(matched))
 		return
 	}
 
@@ -96,7 +85,9 @@ func attach(route *Route, parent *Parent, gateway *Gateway, namespaceLabels map[
 			continue
 		}
 		attached = true
-		listener.Routes = append(listener.Routes, &Attachment{Route: route, Hostnames: hostnames})
+		if !slices.ContainsFunc(listener.Routes, func(a *Attachment) bool { return a.Route == route }) {
+			listener.Routes = append(listener.Routes, &Attachment{Route: route, Hostnames: hostnames})
+		}
 	}
 	if !attached {
 		refuse(gatewayv1.RouteReasonNoMatchingListenerHostname, "no matching listener's hostname intersects the route's hostnames")
@@ -104,6 +95,21 @@ func attach(route *Route, parent *Parent, gateway *Gateway, namespaceLabels map[
 	}
 	parent.Accepted = true
 	parent.Reason = string(gatewayv1.RouteReasonAccepted)
+}
+
+// attachRefusal picks the reason when no matched listener serves the route.
+// Listeners that are programmed but refuse it by kind or namespace make it
+// NotAllowedByListeners; otherwise no listener could take it at all.
+func attachRefusal(matched []*Listener) (gatewayv1.RouteConditionReason, string) {
+	if len(matched) == 0 {
+		return gatewayv1.RouteReasonNoMatchingParent, "no listener matches the parentRef's sectionName and port"
+	}
+	for _, listener := range matched {
+		if listener.HoldsPort() && listener.CertReason == "" {
+			return gatewayv1.RouteReasonNotAllowedByListeners, "no matching listener allows this route"
+		}
+	}
+	return gatewayv1.RouteReasonNoMatchingParent, "no matching listener is programmed"
 }
 
 func namespaceAllowed(allowed *gatewayv1.AllowedRoutes, routeNamespace, gatewayNamespace string, namespaceLabels map[string]map[string]string) bool {

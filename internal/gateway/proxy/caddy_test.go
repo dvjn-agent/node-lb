@@ -184,6 +184,7 @@ func (f *fixture) render(dataDir string) []byte {
 				listener("http", gatewayv1.HTTPProtocolType, 80, "", ""),
 				listener("https", gatewayv1.HTTPSProtocolType, 443, "a.example", "a-tls"),
 				listener("wild", gatewayv1.HTTPSProtocolType, 443, "*.wild.example", "wild-tls")),
+			gw("c", "default", 2, listener("https", gatewayv1.HTTPSProtocolType, 443, "c.example", "c-tls")),
 			gw("b", "internal", 1,
 				listener("http", gatewayv1.HTTPProtocolType, 80, "", ""),
 				listener("https", gatewayv1.HTTPSProtocolType, 443, "b.example", "b-tls")),
@@ -194,6 +195,7 @@ func (f *fixture) render(dataDir string) []byte {
 			route("same-b", []string{"same.example"}, "b", to("b", 1)),
 			route("only-a", []string{"only-a.example", "a.example", "x.wild.example"}, "a", to("a", 1)),
 			route("only-b", []string{"b.example"}, "b", to("b", 1)),
+			route("only-c", []string{"c.example", "x.wild.example", "zzz.wild.example"}, "c", to("b", 1)),
 			route("redirect", []string{"redirect.example"}, "a", redirect),
 			route("weighted", []string{"weighted.example"}, "a", gatewayv1.HTTPRouteRule{BackendRefs: append(to("a", 1).BackendRefs, to("b", 3).BackendRefs...)}),
 			route("broken", []string{"broken.example"}, "a", to("absent", 1)),
@@ -262,6 +264,7 @@ func TestEmbeddedCaddy(t *testing.T) {
 	f.setCertificate("a-tls", "a.example", 1)
 	f.setCertificate("b-tls", "b.example", 2)
 	f.setCertificate("wild-tls", "*.wild.example", 3)
+	f.setCertificate("c-tls", "c.example", 4)
 
 	c := &Caddy{}
 	defer func() {
@@ -364,6 +367,39 @@ func TestEmbeddedCaddy(t *testing.T) {
 		resp.Body.Close()
 		if resp.StatusCode != 200 || !strings.HasPrefix(string(body), "up1") {
 			t.Errorf("https a.example = %d %q", resp.StatusCode, body)
+		}
+	})
+
+	httpsGet := func(t *testing.T, sni, host string) (int, string) {
+		t.Helper()
+		client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{ServerName: sni, InsecureSkipVerify: true}}}
+		req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("https://127.0.0.1:%d/", f.ports["a-https"]), nil)
+		req.Host = host
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("https SNI %s Host %s: %v", sni, host, err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+
+	t.Run("a merged HTTPS server refuses one listener's SNI with another's Host", func(t *testing.T) {
+		if code, body := httpsGet(t, "c.example", "c.example"); code != 200 || !strings.HasPrefix(body, "up2") {
+			t.Fatalf("Gateway c's own hostname = %d %q, want up2", code, body)
+		}
+		if code, body := httpsGet(t, "a.example", "c.example"); code != http.StatusMisdirectedRequest {
+			t.Errorf("SNI a.example with Host c.example = %d %q, want 421", code, body)
+		}
+	})
+
+	t.Run("a merged group never serves a route through another Gateway's listener", func(t *testing.T) {
+		if code, body := httpsGet(t, "x.wild.example", "x.wild.example"); code != 200 || !strings.HasPrefix(body, "up1") {
+			t.Errorf("x.wild.example through Gateway a's listener = %d %q, want Gateway a's route (up1), not Gateway c's", code, body)
+		}
+		if code, body := httpsGet(t, "zzz.wild.example", "zzz.wild.example"); code != 404 {
+			t.Errorf("Gateway c's route hostname through Gateway a's listener = %d %q, want 404", code, body)
 		}
 	})
 
