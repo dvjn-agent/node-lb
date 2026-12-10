@@ -28,8 +28,9 @@ run = """
 if command -v kubectl >/dev/null 2>&1; then
   # Client validation requires discovery from a reachable cluster.
   kubectl apply --dry-run=client -f deploy/node-lb.yaml
+  kubectl apply --dry-run=client -f deploy/gateway.yaml
 else
-  echo "kubectl not found: install kubectl to validate deploy/node-lb.yaml" >&2
+  echo "kubectl not found: install kubectl to validate the deploy manifests" >&2
   exit 1
 fi
 """
