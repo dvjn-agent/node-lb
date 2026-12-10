@@ -58,14 +58,25 @@ address group. Without it, the Gateway uses the `default` group.
 Gateways in the same group share one address set. Their listeners are treated
 as one set:
 
-- Listeners on one port must use the same protocol and different hostnames.
-- When two listeners collide, the older Gateway keeps the listener. The other
-  listener reports `Conflicted=True` and is not served.
+- Listeners on one port must use the same protocol.
+- Listeners of different Gateways on one port must have hostnames that no
+  request can match both: an empty hostname matches every request, and a
+  wildcard covers all names under it. `a.example` and `b.example` can share a
+  port; `*.example` and `a.example` cannot.
+- When two listeners collide, the older Gateway keeps the listener (creation
+  time, then namespace and name). The newer Gateway's listener reports
+  `Conflicted=True` with reason `HostnameConflict` or `ProtocolConflict`, and
+  is not served.
+- Inside one Gateway, the usual Gateway API rules apply: listeners may overlap,
+  and the most specific hostname wins.
+- A Gateway with no served listener reports `Programmed=False` and gets no
+  addresses.
 - A route is served only by the listeners of the Gateways it names, even when
   another Gateway in the group listens on the same port.
 
 Gateways in different groups never share a Caddy server. A request for one
-Gateway's hostname sent to another group's address gets a 404.
+Gateway's hostname sent to another group's address is never served by that
+Gateway's routes.
 
 ## HTTPS certificates
 
@@ -155,8 +166,10 @@ filters, timeouts, retries and session persistence.
 
 The gateway sends each request to a ready endpoint from the Service's
 EndpointSlices, not to the ClusterIP, so requests on one client connection are
-spread across pods. Equal weights use round robin. Different weights give each
-backendRef its share of requests, whatever its pod count.
+spread across pods. Each backendRef gets weight/(sum of weights) of the
+requests, whatever its pod count.
+Default weights are 1, so two backendRefs with 3 and 1 pods get half the
+requests each.
 
 An endpoint that fails a connection is skipped for 10 seconds, and the request
 is retried on another endpoint up to two times. HTTP error responses from the
@@ -179,6 +192,8 @@ answers 500.
     reason `UnsupportedValue`.
   - `Programmed=True` once Node LB has assigned addresses to the group's
     Service. Until then `Programmed=False` with reason `AddressNotAssigned`.
+    A Gateway none of whose listeners is served reports `Programmed=False`
+    with reason `Invalid`.
   - `status.addresses` lists the group Service's load-balancer addresses.
   - Each listener reports `attachedRoutes` and its `Accepted`, `Programmed`,
     `ResolvedRefs` and `Conflicted` conditions.
