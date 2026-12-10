@@ -66,7 +66,9 @@ as one set:
 - When two listeners collide, the older Gateway keeps the listener (creation
   time, then namespace and name). The newer Gateway's listener reports
   `Conflicted=True` with reason `HostnameConflict` or `ProtocolConflict`, and
-  is not served.
+  is not served. An older listener holds its hostname even while it is not
+  served, for example while it waits for its certificate, so a hostname does
+  not move between Gateways during a certificate renewal.
 - Inside one Gateway, the usual Gateway API rules apply: listeners may overlap,
   and the most specific hostname wins.
 - A Gateway with no served listener reports `Programmed=False` and gets no

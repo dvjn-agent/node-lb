@@ -159,7 +159,7 @@ func assignConflicts(gateways []*Gateway, group string) {
 			for _, held := range claim.held {
 				if hostnamesOverlap(held.hostname, listener.Hostname) {
 					listener.Conflict = string(gatewayv1.ListenerReasonHostnameConflict)
-					listener.ConflictMessage = fmt.Sprintf("older Gateway %s in node-lb group %s serves an overlapping hostname on port %d",
+					listener.ConflictMessage = fmt.Sprintf("older Gateway %s in node-lb group %s holds an overlapping hostname on port %d",
 						held.gateway.Key, group, listener.Port)
 					break
 				}

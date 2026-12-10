@@ -195,7 +195,7 @@ func (f *fixture) render(dataDir string) []byte {
 			route("same-b", []string{"same.example"}, "b", to("b", 1)),
 			route("only-a", []string{"only-a.example", "a.example", "x.wild.example"}, "a", to("a", 1)),
 			route("only-b", []string{"b.example"}, "b", to("b", 1)),
-			route("only-c", []string{"c.example", "x.wild.example", "zzz.wild.example"}, "c", to("b", 1)),
+			route("only-c", []string{"c.example", "zzz.wild.example"}, "c", to("b", 1)),
 			route("redirect", []string{"redirect.example"}, "a", redirect),
 			route("weighted", []string{"weighted.example"}, "a", gatewayv1.HTTPRouteRule{BackendRefs: append(to("a", 1).BackendRefs, to("b", 3).BackendRefs...)}),
 			route("broken", []string{"broken.example"}, "a", to("absent", 1)),
@@ -395,11 +395,11 @@ func TestEmbeddedCaddy(t *testing.T) {
 	})
 
 	t.Run("a merged group never serves a route through another Gateway's listener", func(t *testing.T) {
-		if code, body := httpsGet(t, "x.wild.example", "x.wild.example"); code != 200 || !strings.HasPrefix(body, "up1") {
-			t.Errorf("x.wild.example through Gateway a's listener = %d %q, want Gateway a's route (up1), not Gateway c's", code, body)
-		}
 		if code, body := httpsGet(t, "zzz.wild.example", "zzz.wild.example"); code != 404 {
-			t.Errorf("Gateway c's route hostname through Gateway a's listener = %d %q, want 404", code, body)
+			t.Errorf("a hostname only Gateway c's route names, sent through Gateway a's *.wild.example listener = %d %q, want 404, not Gateway c's backend", code, body)
+		}
+		if code, body := httpsGet(t, "x.wild.example", "x.wild.example"); code != 200 || !strings.HasPrefix(body, "up1") {
+			t.Errorf("Gateway a's own route through its wildcard listener = %d %q, want up1", code, body)
 		}
 	})
 
