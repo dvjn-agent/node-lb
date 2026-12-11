@@ -7,8 +7,8 @@ kubectl = "1.36.3"
 CGO_ENABLED = "0"
 
 [tasks.build]
-description = "Build the controller and agent"
-run = "go build -o bin/controller ./cmd/controller && go build -o bin/agent ./cmd/agent"
+description = "Build the controller, agent and proxy"
+run = "go build -o bin/controller ./cmd/controller && go build -o bin/agent ./cmd/agent && go build -o bin/proxy ./cmd/proxy"
 
 [tasks.run]
 description = "Run the controller"
@@ -28,8 +28,9 @@ run = """
 if command -v kubectl >/dev/null 2>&1; then
   # Client validation requires discovery from a reachable cluster.
   kubectl apply --dry-run=client -f deploy/node-lb.yaml
+  kubectl apply --dry-run=client -f deploy/proxy.yaml
 else
-  echo "kubectl not found: install kubectl to validate deploy/node-lb.yaml" >&2
+  echo "kubectl not found: install kubectl to validate the deploy manifests" >&2
   exit 1
 fi
 """
