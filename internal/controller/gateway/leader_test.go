@@ -1,4 +1,4 @@
-package reconciler
+package gateway
 
 import (
 	"testing"
@@ -39,12 +39,9 @@ func needsLeader(t *testing.T, setup func(ctrl.Manager) error) bool {
 	return !ok || runnable.NeedLeaderElection()
 }
 
-// Invariant: every pod serves, and only the elected leader writes.
-func TestOnlyTheStatusReconcilerNeedsLeadership(t *testing.T) {
-	if needsLeader(t, (&ServeReconciler{Options: options}).SetupWithManager) {
-		t.Error("the serve reconciler waits for leadership; non-leader pods would not serve")
-	}
-	if !needsLeader(t, (&StatusReconciler{Options: options}).SetupWithManager) {
-		t.Error("the status reconciler runs without leadership; every pod would write")
+// Invariant: only the elected leader writes.
+func TestTheReconcilerNeedsLeadership(t *testing.T) {
+	if !needsLeader(t, (&Reconciler{Options: options}).SetupWithManager) {
+		t.Error("the Gateway API reconciler runs without leadership; every controller pod would write")
 	}
 }

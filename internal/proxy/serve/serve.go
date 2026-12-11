@@ -1,5 +1,5 @@
-// Package reconciler runs the proxy's serve and status loops.
-package reconciler
+// Package serve loads the proxy's Caddy config on every pod.
+package serve
 
 import (
 	"context"
@@ -20,9 +20,9 @@ type Loader interface {
 	Load(config []byte) error
 }
 
-// ServeReconciler runs on every pod and loads the config the local Caddy
-// serves. It only reads from the cluster.
-type ServeReconciler struct {
+// Reconciler runs on every pod and loads the config the local Caddy serves.
+// It only reads from the cluster.
+type Reconciler struct {
 	Client  client.Reader
 	Loader  Loader
 	Options gatewayapi.Options
@@ -30,7 +30,7 @@ type ServeReconciler struct {
 	DataDir string
 }
 
-func (r *ServeReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result, error) {
+func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result, error) {
 	snapshot, err := cluster.Read(ctx, r.Client)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -46,7 +46,7 @@ func (r *ServeReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.R
 	return ctrl.Result{}, nil
 }
 
-func (r *ServeReconciler) SetupWithManager(mgr ctrl.Manager) error {
+func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return cluster.Watch(ctrl.NewControllerManagedBy(mgr).
 		Named("proxy-serve").
 		WithOptions(controller.Options{NeedLeaderElection: ptr.To(false)})).

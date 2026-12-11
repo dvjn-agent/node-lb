@@ -1,4 +1,6 @@
-package reconciler
+// Package gateway runs the controller's Gateway API part: the group
+// Services and every Gateway API status.
+package gateway
 
 import (
 	"context"
@@ -16,9 +18,9 @@ import (
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi/cluster"
 )
 
-// StatusReconciler runs on the elected leader only. It allocates internal
-// ports, owns the group Services and writes every status.
-type StatusReconciler struct {
+// Reconciler runs on the elected leader only. It allocates internal ports,
+// owns the group Services and writes every status.
+type Reconciler struct {
 	Client  client.Client
 	Options gatewayapi.Options
 	Proxy   proxy.Options
@@ -26,7 +28,7 @@ type StatusReconciler struct {
 	lastClassMismatch string
 }
 
-func (r *StatusReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result, error) {
+func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result, error) {
 	snapshot, err := cluster.Read(ctx, r.Client)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -70,7 +72,7 @@ func (r *StatusReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.
 
 // syncServices creates and updates one Service per group and deletes the
 // managed Services of groups that no longer need one.
-func (r *StatusReconciler) syncServices(ctx context.Context, plan proxy.Plan, snapshot gatewayapi.Snapshot, ports proxy.PortMap) error {
+func (r *Reconciler) syncServices(ctx context.Context, plan proxy.Plan, snapshot gatewayapi.Snapshot, ports proxy.PortMap) error {
 	logger := log.FromContext(ctx)
 	wanted := map[string]bool{}
 	var mismatched []string
@@ -119,6 +121,6 @@ func (r *StatusReconciler) syncServices(ctx context.Context, plan proxy.Plan, sn
 	return nil
 }
 
-func (r *StatusReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return cluster.Watch(ctrl.NewControllerManagedBy(mgr).Named("proxy-status")).Complete(r)
+func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+	return cluster.Watch(ctrl.NewControllerManagedBy(mgr).Named("gateway-api")).Complete(r)
 }

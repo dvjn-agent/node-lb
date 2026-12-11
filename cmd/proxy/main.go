@@ -18,11 +18,12 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/dvjn/node-lb/internal/controller/gateway"
 	"github.com/dvjn/node-lb/internal/proxy"
 	"github.com/dvjn/node-lb/internal/proxy/caddy"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi/cluster"
-	"github.com/dvjn/node-lb/internal/proxy/reconciler"
+	"github.com/dvjn/node-lb/internal/proxy/serve"
 )
 
 // drainDelay keeps Caddy serving after shutdown starts, until node-lb and
@@ -76,12 +77,12 @@ func main() {
 	}
 
 	caddyRuntime := &caddy.Runtime{}
-	serve := &reconciler.ServeReconciler{Client: manager.GetClient(), Loader: caddyRuntime, Options: options, Proxy: proxyOptions, DataDir: *dataDir}
-	if err := serve.SetupWithManager(manager); err != nil {
+	server := &serve.Reconciler{Client: manager.GetClient(), Loader: caddyRuntime, Options: options, Proxy: proxyOptions, DataDir: *dataDir}
+	if err := server.SetupWithManager(manager); err != nil {
 		logger.Error(err, "unable to set up serve reconciler")
 		os.Exit(1)
 	}
-	status := &reconciler.StatusReconciler{Client: manager.GetClient(), Options: options, Proxy: proxyOptions}
+	status := &gateway.Reconciler{Client: manager.GetClient(), Options: options, Proxy: proxyOptions}
 	if err := status.SetupWithManager(manager); err != nil {
 		logger.Error(err, "unable to set up status reconciler")
 		os.Exit(1)
