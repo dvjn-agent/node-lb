@@ -4,6 +4,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -38,44 +39,43 @@ var (
 
 func setupEnv(t *testing.T) clusterEnv {
 	t.Helper()
-	envOnce.Do(func() {
-		nodes, err := kubectlOut("get", "nodes", "-o", "jsonpath={.items[*].metadata.name}")
-		if err != nil {
-			envErr = err
-			return
-		}
-		for _, node := range strings.Fields(nodes) {
-			ip, err := nodeInternalIPv4(node)
-			if err != nil {
-				envErr = err
-				return
-			}
-			if strings.HasSuffix(node, "-control-plane") {
-				env.defaultNode, env.defaultIP = node, ip
-			} else {
-				env.internalNode, env.internalIP = node, ip
-			}
-		}
-		if env.defaultNode == "" || env.internalNode == "" {
-			envErr = fmt.Errorf("expected a control-plane and a worker node, got: %s", nodes)
-			return
-		}
-
-		if _, err := kubectlOut("annotate", "node", env.defaultNode, "--overwrite",
-			"node-lb.dvjn.dev/group.default="+env.defaultIP); err != nil {
-			envErr = err
-			return
-		}
-		if _, err := kubectlOut("annotate", "node", env.internalNode, "--overwrite",
-			"node-lb.dvjn.dev/group.internal="+env.internalIP); err != nil {
-			envErr = err
-			return
-		}
-	})
+	envOnce.Do(func() { env, envErr = prepareNodes() })
 	if envErr != nil {
 		t.Fatalf("cluster setup: %v", envErr)
 	}
 	return env
+}
+
+// prepareNodes finds the two nodes and gives each one group address.
+func prepareNodes() (clusterEnv, error) {
+	var e clusterEnv
+	nodes, err := kubectlOut("get", "nodes", "-o", "jsonpath={.items[*].metadata.name}")
+	if err != nil {
+		return e, err
+	}
+	for _, node := range strings.Fields(nodes) {
+		ip, err := nodeInternalIPv4(node)
+		if err != nil {
+			return e, err
+		}
+		if strings.HasSuffix(node, "-control-plane") {
+			e.defaultNode, e.defaultIP = node, ip
+		} else {
+			e.internalNode, e.internalIP = node, ip
+		}
+	}
+	if e.defaultNode == "" || e.internalNode == "" {
+		return e, fmt.Errorf("expected a control-plane and a worker node, got: %s", nodes)
+	}
+	if _, err := kubectlOut("annotate", "node", e.defaultNode, "--overwrite",
+		"node-lb.dvjn.dev/group.default="+e.defaultIP); err != nil {
+		return e, err
+	}
+	if _, err := kubectlOut("annotate", "node", e.internalNode, "--overwrite",
+		"node-lb.dvjn.dev/group.internal="+e.internalIP); err != nil {
+		return e, err
+	}
+	return e, nil
 }
 
 func nodeInternalIPv4(node string) (string, error) {
@@ -107,11 +107,18 @@ func kubectl(t *testing.T, args ...string) string {
 
 func kubectlApply(t *testing.T, manifest string) {
 	t.Helper()
+	if err := applyManifest(manifest); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func applyManifest(manifest string) error {
 	cmd := exec.Command("kubectl", "apply", "-f", "-")
 	cmd.Stdin = strings.NewReader(manifest)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("kubectl apply: %v\n%s\nmanifest:\n%s", err, out, manifest)
+		return fmt.Errorf("kubectl apply: %v\n%s\nmanifest:\n%s", err, out, manifest)
 	}
+	return nil
 }
 
 func dockerExec(node string, args ...string) (string, error) {
@@ -120,16 +127,22 @@ func dockerExec(node string, args ...string) (string, error) {
 
 func waitFor(t *testing.T, timeout time.Duration, what string, check func() (bool, string)) {
 	t.Helper()
+	if err := poll(timeout, what, check); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func poll(timeout time.Duration, what string, check func() (bool, string)) error {
 	deadline := time.Now().Add(timeout)
 	var detail string
 	for time.Now().Before(deadline) {
 		var ok bool
 		if ok, detail = check(); ok {
-			return
+			return nil
 		}
 		time.Sleep(2 * time.Second)
 	}
-	t.Fatalf("timed out after %s waiting for %s; last state: %s", timeout, what, detail)
+	return fmt.Errorf("timed out after %s waiting for %s; last state: %s", timeout, what, detail)
 }
 
 func deploymentManifest(name, node string) string {
@@ -606,7 +619,7 @@ func TestLoadBalancerClassMode(t *testing.T) {
 	defer restoreWorkloadArgs(t, original)
 	defer cleanup(t, e, []string{"cm-classed", "cm-classless"}, []string{"cm-web"})
 
-	setWorkloadClass(t, class)
+	setWorkloadClass(t, original, class)
 
 	kubectlApply(t, deploymentManifest("cm-web", ""))
 	waitForRollout(t, "cm-web")
@@ -657,12 +670,22 @@ func captureWorkloadArgs(t *testing.T) map[string]string {
 	return captured
 }
 
-func setWorkloadClass(t *testing.T, class string) {
+// setWorkloadClass adds the class to each workload's own args, so flags the
+// manifest sets stay.
+func setWorkloadClass(t *testing.T, captured map[string]string, class string) {
 	t.Helper()
-	patch := fmt.Sprintf(
-		`[{"op":"add","path":"/spec/template/spec/containers/0/args","value":["-loadbalancer-class","%s"]}]`,
-		class)
 	for _, workload := range classModeWorkloads {
+		var args []string
+		if captured[workload] != "" {
+			if err := json.Unmarshal([]byte(captured[workload]), &args); err != nil {
+				t.Fatalf("args of %s: %v", workload, err)
+			}
+		}
+		value, err := json.Marshal(append(args, "-loadbalancer-class", class))
+		if err != nil {
+			t.Fatal(err)
+		}
+		patch := fmt.Sprintf(`[{"op":"add","path":"/spec/template/spec/containers/0/args","value":%s}]`, value)
 		kubectl(t, "-n", "node-lb-system", "patch", workload, "--type=json", "-p", patch)
 	}
 	waitForWorkloadRollouts(t)
