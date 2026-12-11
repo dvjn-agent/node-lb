@@ -1,14 +1,18 @@
-// Command proxy serves Gateway API routes through an embedded Caddy.
+// Command proxy serves Gateway API routes through an embedded Caddy. It only
+// reads from the cluster; the controller owns the group Services and status.
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
+	"net/http"
 	"os"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/discovery"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -18,7 +22,6 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	"github.com/dvjn/node-lb/internal/controller/gateway"
 	"github.com/dvjn/node-lb/internal/proxy"
 	"github.com/dvjn/node-lb/internal/proxy/caddy"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi"
@@ -26,18 +29,20 @@ import (
 	"github.com/dvjn/node-lb/internal/proxy/serve"
 )
 
-// drainDelay keeps Caddy serving after shutdown starts, until node-lb and
-// the EndpointSlice controller have moved traffic off this pod.
-const drainDelay = 5 * time.Second
+const recheckInterval = 30 * time.Second
 
 func main() {
-	controllerName := flag.String("controller-name", string(gatewayapi.DefaultControllerName), "manage GatewayClasses whose spec.controllerName matches this value")
-	loadBalancerClass := flag.String("loadbalancer-class", "", "loadBalancerClass for the group Services; set the same value as on the node-lb controller and agents")
+	controllerName := flag.String("controller-name", string(gatewayapi.DefaultControllerName), "serve GatewayClasses whose spec.controllerName matches this value; set the same value on the controller")
+	loadBalancerClass := flag.String("loadbalancer-class", "", "deprecated and ignored: the controller's -loadbalancer-class sets the group Services' class")
 	dataDir := flag.String("data-dir", "/var/lib/node-lb-proxy", "directory for Caddy's storage")
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseDevMode(false)))
 	logger := ctrl.Log.WithName("setup")
+	if *loadBalancerClass != "" {
+		logger.Info("-loadbalancer-class is deprecated and ignored; set it on the controller, which owns the group Services",
+			"loadBalancerClass", *loadBalancerClass)
+	}
 
 	namespace := os.Getenv("POD_NAMESPACE")
 	if namespace == "" {
@@ -45,51 +50,52 @@ func main() {
 		logger.Error(errors.New("POD_NAMESPACE environment variable is not set"), "unable to start proxy")
 		os.Exit(1)
 	}
-	options := gatewayapi.Options{ControllerName: gatewayv1.GatewayController(*controllerName)}
-	proxyOptions := proxy.Options{Namespace: namespace, LoadBalancerClass: *loadBalancerClass}
 
-	scheme := runtime.NewScheme()
-	if err := clientgoscheme.AddToScheme(scheme); err != nil {
-		logger.Error(err, "unable to build scheme")
+	restConfig := ctrl.GetConfigOrDie()
+	discoveryClient, err := discovery.NewDiscoveryClientForConfig(restConfig)
+	if err != nil {
+		logger.Error(err, "unable to create discovery client")
 		os.Exit(1)
 	}
-	if err := cluster.AddToScheme(scheme); err != nil {
-		logger.Error(err, "unable to build scheme")
+	installed := func() (bool, error) { return cluster.Installed(discoveryClient) }
+	layer7, err := installed()
+	if err != nil {
+		logger.Error(err, "unable to check for the Gateway API CRDs")
 		os.Exit(1)
 	}
 
-	manager, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
-		Scheme: scheme,
-		Cache: cache.Options{
-			DefaultTransform: cache.TransformStripManagedFields(),
-			ByObject:         map[client.Object]cache.ByObject{&corev1.Secret{}: cluster.SecretCache()},
-		},
-		LeaderElection:                true,
-		LeaderElectionID:              "proxy.node-lb.dvjn.dev",
-		LeaderElectionNamespace:       namespace,
-		LeaderElectionReleaseOnCancel: true,
-		HealthProbeBindAddress:        ":8081",
-		Metrics:                       metricsserver.Options{BindAddress: ":8080"},
-	})
+	options, err := managerOptions(layer7)
+	if err != nil {
+		logger.Error(err, "unable to build manager options")
+		os.Exit(1)
+	}
+	manager, err := ctrl.NewManager(restConfig, options)
 	if err != nil {
 		logger.Error(err, "unable to create manager")
 		os.Exit(1)
 	}
-
-	caddyRuntime := &caddy.Runtime{}
-	server := &serve.Reconciler{Client: manager.GetClient(), Loader: caddyRuntime, Options: options, Proxy: proxyOptions, DataDir: *dataDir}
-	if err := server.SetupWithManager(manager); err != nil {
-		logger.Error(err, "unable to set up serve reconciler")
-		os.Exit(1)
-	}
-	status := &gateway.Reconciler{Client: manager.GetClient(), Options: options, Proxy: proxyOptions}
-	if err := status.SetupWithManager(manager); err != nil {
-		logger.Error(err, "unable to set up status reconciler")
-		os.Exit(1)
-	}
-
 	if err := manager.AddHealthzCheck("healthz", healthz.Ping); err != nil {
 		logger.Error(err, "unable to set up health check")
+		os.Exit(1)
+	}
+
+	ctx, restart := context.WithCancel(ctrl.SetupSignalHandler())
+	defer restart()
+	if !layer7 {
+		idle(ctx, manager, installed, restart)
+		return
+	}
+
+	caddyRuntime := &caddy.Runtime{}
+	server := &serve.Reconciler{
+		Client:  manager.GetClient(),
+		Loader:  caddyRuntime,
+		Options: gatewayapi.Options{ControllerName: gatewayv1.GatewayController(*controllerName)},
+		Proxy:   proxy.Options{Namespace: namespace},
+		DataDir: *dataDir,
+	}
+	if err := server.SetupWithManager(manager); err != nil {
+		logger.Error(err, "unable to set up serve reconciler")
 		os.Exit(1)
 	}
 	if err := manager.AddReadyzCheck("caddy", caddyRuntime.Ready); err != nil {
@@ -97,14 +103,59 @@ func main() {
 		os.Exit(1)
 	}
 
-	logger.Info("starting proxy", "controllerName", options.ControllerName, "namespace", namespace,
-		"loadBalancerClass", proxyOptions.LoadBalancerClass)
-	if err := manager.Start(ctrl.SetupSignalHandler()); err != nil {
+	logger.Info("starting proxy", "controllerName", *controllerName, "namespace", namespace)
+	if err := manager.Start(ctx); err != nil {
 		logger.Error(err, "proxy exited with error")
 		os.Exit(1)
 	}
-	time.Sleep(drainDelay)
+	time.Sleep(proxy.DrainDelay)
 	if err := caddyRuntime.Stop(); err != nil {
 		logger.Error(err, "stopping Caddy")
 	}
+}
+
+// idle runs without serving or being ready until the Gateway API CRDs are
+// installed, then returns so the pod restarts with them.
+func idle(ctx context.Context, manager ctrl.Manager, installed func() (bool, error), restart func()) {
+	logger := ctrl.Log.WithName("setup")
+	notInstalled := errors.New("the Gateway API CRDs are not installed")
+	if err := manager.AddReadyzCheck("gateway-api", func(*http.Request) error { return notInstalled }); err != nil {
+		logger.Error(err, "unable to set up ready check")
+		os.Exit(1)
+	}
+	if err := manager.Add(&cluster.Watcher{Installed: installed, Interval: recheckInterval, OnInstalled: func() {
+		logger.Info("the Gateway API CRDs are installed; restarting to serve")
+		restart()
+	}}); err != nil {
+		logger.Error(err, "unable to set up the Gateway API watcher")
+		os.Exit(1)
+	}
+	logger.Info("the Gateway API CRDs are not installed; serving nothing until they are", "group", gatewayv1.GroupVersion.String())
+	if err := manager.Start(ctx); err != nil {
+		logger.Error(err, "proxy exited with error")
+		os.Exit(1)
+	}
+}
+
+// managerOptions never elects a leader: every pod serves alike and none
+// writes.
+func managerOptions(layer7 bool) (ctrl.Options, error) {
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		return ctrl.Options{}, err
+	}
+	cacheOptions := cache.Options{DefaultTransform: cache.TransformStripManagedFields()}
+	if layer7 {
+		if err := cluster.AddToScheme(scheme); err != nil {
+			return ctrl.Options{}, err
+		}
+		cacheOptions.ByObject = map[client.Object]cache.ByObject{&corev1.Secret{}: cluster.SecretCache()}
+	}
+	return ctrl.Options{
+		Scheme:                 scheme,
+		Cache:                  cacheOptions,
+		LeaderElection:         false,
+		HealthProbeBindAddress: ":8081",
+		Metrics:                metricsserver.Options{BindAddress: ":8080"},
+	}, nil
 }

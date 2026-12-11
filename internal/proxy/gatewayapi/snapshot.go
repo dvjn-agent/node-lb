@@ -8,7 +8,10 @@ import (
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
-const DefaultControllerName gatewayv1.GatewayController = "node-lb.dvjn.dev/gateway"
+const (
+	DefaultControllerName gatewayv1.GatewayController = "node-lb.dvjn.dev/gateway"
+	DefaultClassName                                  = "node-lb"
+)
 
 type Options struct {
 	ControllerName gatewayv1.GatewayController

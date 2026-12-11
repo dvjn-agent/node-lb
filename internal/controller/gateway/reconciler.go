@@ -5,13 +5,16 @@ package gateway
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/dvjn/node-lb/internal/proxy"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi"
@@ -24,6 +27,9 @@ type Reconciler struct {
 	Client  client.Client
 	Options gatewayapi.Options
 	Proxy   proxy.Options
+	// ClassName names a GatewayClass the reconciler creates when no class
+	// of that name exists; empty creates none.
+	ClassName string
 
 	lastClassMismatch string
 }
@@ -31,6 +37,9 @@ type Reconciler struct {
 func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result, error) {
 	snapshot, err := cluster.Read(ctx, r.Client)
 	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if created, err := r.ensureClass(ctx, snapshot); err != nil || created {
 		return ctrl.Result{}, err
 	}
 	model := gatewayapi.Resolve(snapshot, r.Options)
@@ -68,6 +77,25 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result
 		}
 	}
 	return ctrl.Result{}, nil
+}
+
+// ensureClass creates the class when it is missing. It never touches an
+// existing class, whichever controller it names. Creating it ends the
+// reconcile: the class's own event brings a snapshot that holds it, so its
+// Gateways never look unmanaged for one pass.
+func (r *Reconciler) ensureClass(ctx context.Context, snapshot gatewayapi.Snapshot) (bool, error) {
+	if r.ClassName == "" || slices.ContainsFunc(snapshot.GatewayClasses, func(c gatewayv1.GatewayClass) bool { return c.Name == r.ClassName }) {
+		return false, nil
+	}
+	class := &gatewayv1.GatewayClass{
+		ObjectMeta: metav1.ObjectMeta{Name: r.ClassName},
+		Spec:       gatewayv1.GatewayClassSpec{ControllerName: r.Options.ControllerName},
+	}
+	if err := r.Client.Create(ctx, class); err != nil && !apierrors.IsAlreadyExists(err) {
+		return false, fmt.Errorf("creating GatewayClass %s: %w", r.ClassName, err)
+	}
+	log.FromContext(ctx).Info("created GatewayClass", "gatewayClass", r.ClassName, "controllerName", r.Options.ControllerName)
+	return true, nil
 }
 
 // syncServices creates and updates one Service per group and deletes the

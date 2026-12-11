@@ -260,3 +260,41 @@ func TestFailedListMakesNoWrites(t *testing.T) {
 		t.Errorf("a partial view made %d writes", w.count)
 	}
 }
+
+func TestReconcileCreatesAMissingClass(t *testing.T) {
+	w := &writes{}
+	c := newClient(t, w, objects()[1:]...)
+	r := &Reconciler{Client: c, Options: options, Proxy: proxyOptions, ClassName: gatewayapi.DefaultClassName}
+	reconcile(t, r)
+	var class gatewayv1.GatewayClass
+	if err := c.Get(context.Background(), types.NamespacedName{Name: "node-lb"}, &class); err != nil {
+		t.Fatalf("GatewayClass node-lb: %v", err)
+	}
+	if class.Spec.ControllerName != gatewayapi.DefaultControllerName || w.count != 1 {
+		t.Errorf("class controller %q after %d writes, want ours after exactly the create", class.Spec.ControllerName, w.count)
+	}
+
+	reconcile(t, r)
+	groupService(t, c)
+}
+
+// Invariant: the controller never takes over a class another controller
+// owns, even under the name it would create.
+func TestReconcileLeavesAForeignClassAlone(t *testing.T) {
+	foreign := &gatewayv1.GatewayClass{ObjectMeta: metav1.ObjectMeta{Name: "node-lb", Generation: 1},
+		Spec: gatewayv1.GatewayClassSpec{ControllerName: "example.com/other"}}
+	w := &writes{}
+	c := newClient(t, w, append([]client.Object{foreign}, objects()[1:]...)...)
+	r := &Reconciler{Client: c, Options: options, Proxy: proxyOptions, ClassName: gatewayapi.DefaultClassName}
+	reconcile(t, r)
+
+	var class gatewayv1.GatewayClass
+	c.Get(context.Background(), types.NamespacedName{Name: "node-lb"}, &class)
+	if class.Spec.ControllerName != "example.com/other" || len(class.Status.Conditions) != 0 {
+		t.Errorf("foreign class = %+v", class)
+	}
+	var svc corev1.Service
+	if err := c.Get(context.Background(), types.NamespacedName{Namespace: proxyOptions.Namespace, Name: proxy.ServiceName("public")}, &svc); err == nil {
+		t.Error("a Gateway of a foreign class got a group Service")
+	}
+}
