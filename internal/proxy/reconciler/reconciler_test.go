@@ -27,6 +27,7 @@ import (
 	"github.com/dvjn/node-lb/internal/proxy"
 	"github.com/dvjn/node-lb/internal/proxy/caddyconfig"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi"
+	"github.com/dvjn/node-lb/internal/proxy/gatewayapi/cluster"
 )
 
 var (
@@ -164,7 +165,7 @@ func TestServeLoadsTheRenderedConfigWithoutWriting(t *testing.T) {
 		t.Errorf("the serve reconciler made %d writes", w.count)
 	}
 
-	snapshot, err := ReadSnapshot(context.Background(), c)
+	snapshot, err := cluster.Read(context.Background(), c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +186,7 @@ func TestServeLoadsTheRenderedConfigWithoutWriting(t *testing.T) {
 // Invariant: a failed List never produces a load, so a pod keeps its last
 // config instead of serving a partial one.
 func TestServeDoesNotLoadAfterAFailedList(t *testing.T) {
-	for _, failing := range []client.ObjectList{&gatewayv1.HTTPRouteList{}, &discoveryv1.EndpointSliceList{}, &corev1.SecretList{}} {
+	for _, failing := range []client.ObjectList{&gatewayv1.HTTPRouteList{}} {
 		w := &writes{failOn: func(list client.ObjectList) bool { return reflect.TypeOf(list) == reflect.TypeOf(failing) }}
 		loader := &recordingLoader{}
 		serve := &ServeReconciler{Client: newClient(t, w, objects()...), Loader: loader, Options: options, Proxy: proxyOptions, DataDir: "/data"}

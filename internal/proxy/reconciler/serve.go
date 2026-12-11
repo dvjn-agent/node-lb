@@ -1,3 +1,4 @@
+// Package reconciler runs the proxy's serve and status loops.
 package reconciler
 
 import (
@@ -12,6 +13,7 @@ import (
 	"github.com/dvjn/node-lb/internal/proxy"
 	"github.com/dvjn/node-lb/internal/proxy/caddyconfig"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi"
+	"github.com/dvjn/node-lb/internal/proxy/gatewayapi/cluster"
 )
 
 type Loader interface {
@@ -29,7 +31,7 @@ type ServeReconciler struct {
 }
 
 func (r *ServeReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result, error) {
-	snapshot, err := ReadSnapshot(ctx, r.Client)
+	snapshot, err := cluster.Read(ctx, r.Client)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -45,7 +47,7 @@ func (r *ServeReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.R
 }
 
 func (r *ServeReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return watchAll(ctrl.NewControllerManagedBy(mgr).
+	return cluster.Watch(ctrl.NewControllerManagedBy(mgr).
 		Named("proxy-serve").
 		WithOptions(controller.Options{NeedLeaderElection: ptr.To(false)})).
 		Complete(r)

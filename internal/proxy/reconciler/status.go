@@ -13,6 +13,7 @@ import (
 
 	"github.com/dvjn/node-lb/internal/proxy"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi"
+	"github.com/dvjn/node-lb/internal/proxy/gatewayapi/cluster"
 )
 
 // StatusReconciler runs on the elected leader only. It allocates internal
@@ -26,7 +27,7 @@ type StatusReconciler struct {
 }
 
 func (r *StatusReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result, error) {
-	snapshot, err := ReadSnapshot(ctx, r.Client)
+	snapshot, err := cluster.Read(ctx, r.Client)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -119,5 +120,5 @@ func (r *StatusReconciler) syncServices(ctx context.Context, plan proxy.Plan, sn
 }
 
 func (r *StatusReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return watchAll(ctrl.NewControllerManagedBy(mgr).Named("proxy-status")).Complete(r)
+	return cluster.Watch(ctrl.NewControllerManagedBy(mgr).Named("proxy-status")).Complete(r)
 }

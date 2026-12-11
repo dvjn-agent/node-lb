@@ -8,7 +8,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -22,6 +21,7 @@ import (
 	"github.com/dvjn/node-lb/internal/proxy"
 	"github.com/dvjn/node-lb/internal/proxy/caddy"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi"
+	"github.com/dvjn/node-lb/internal/proxy/gatewayapi/cluster"
 	"github.com/dvjn/node-lb/internal/proxy/reconciler"
 )
 
@@ -52,7 +52,7 @@ func main() {
 		logger.Error(err, "unable to build scheme")
 		os.Exit(1)
 	}
-	if err := gatewayv1.Install(scheme); err != nil {
+	if err := cluster.AddToScheme(scheme); err != nil {
 		logger.Error(err, "unable to build scheme")
 		os.Exit(1)
 	}
@@ -61,9 +61,7 @@ func main() {
 		Scheme: scheme,
 		Cache: cache.Options{
 			DefaultTransform: cache.TransformStripManagedFields(),
-			ByObject: map[client.Object]cache.ByObject{
-				&corev1.Secret{}: {Field: fields.OneTermEqualSelector("type", string(corev1.SecretTypeTLS))},
-			},
+			ByObject:         map[client.Object]cache.ByObject{&corev1.Secret{}: cluster.SecretCache()},
 		},
 		LeaderElection:                true,
 		LeaderElectionID:              "proxy.node-lb.dvjn.dev",
