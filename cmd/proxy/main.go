@@ -19,9 +19,9 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	"github.com/dvjn/node-lb/internal/gateway"
-	"github.com/dvjn/node-lb/internal/gateway/proxy"
-	"github.com/dvjn/node-lb/internal/gateway/reconciler"
+	"github.com/dvjn/node-lb/internal/proxy/caddy"
+	"github.com/dvjn/node-lb/internal/proxy/gatewayapi"
+	"github.com/dvjn/node-lb/internal/proxy/reconciler"
 )
 
 // drainDelay keeps Caddy serving after shutdown starts, until node-lb and
@@ -29,7 +29,7 @@ import (
 const drainDelay = 5 * time.Second
 
 func main() {
-	controllerName := flag.String("controller-name", string(gateway.DefaultControllerName), "manage GatewayClasses whose spec.controllerName matches this value")
+	controllerName := flag.String("controller-name", string(gatewayapi.DefaultControllerName), "manage GatewayClasses whose spec.controllerName matches this value")
 	loadBalancerClass := flag.String("loadbalancer-class", "", "loadBalancerClass for the group Services; set the same value as on the node-lb controller and agents")
 	dataDir := flag.String("data-dir", "/var/lib/node-lb-proxy", "directory for Caddy's storage")
 	flag.Parse()
@@ -43,7 +43,7 @@ func main() {
 		logger.Error(errors.New("POD_NAMESPACE environment variable is not set"), "unable to start proxy")
 		os.Exit(1)
 	}
-	options := gateway.Options{
+	options := gatewayapi.Options{
 		ControllerName:    gatewayv1.GatewayController(*controllerName),
 		Namespace:         namespace,
 		LoadBalancerClass: *loadBalancerClass,
@@ -79,8 +79,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	caddy := &proxy.Caddy{}
-	serve := &reconciler.ServeReconciler{Client: manager.GetClient(), Loader: caddy, Options: options, DataDir: *dataDir}
+	caddyRuntime := &caddy.Runtime{}
+	serve := &reconciler.ServeReconciler{Client: manager.GetClient(), Loader: caddyRuntime, Options: options, DataDir: *dataDir}
 	if err := serve.SetupWithManager(manager); err != nil {
 		logger.Error(err, "unable to set up serve reconciler")
 		os.Exit(1)
@@ -95,7 +95,7 @@ func main() {
 		logger.Error(err, "unable to set up health check")
 		os.Exit(1)
 	}
-	if err := manager.AddReadyzCheck("caddy", caddy.Ready); err != nil {
+	if err := manager.AddReadyzCheck("caddy", caddyRuntime.Ready); err != nil {
 		logger.Error(err, "unable to set up ready check")
 		os.Exit(1)
 	}
@@ -107,7 +107,7 @@ func main() {
 		os.Exit(1)
 	}
 	time.Sleep(drainDelay)
-	if err := caddy.Stop(); err != nil {
+	if err := caddyRuntime.Stop(); err != nil {
 		logger.Error(err, "stopping Caddy")
 	}
 }
