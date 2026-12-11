@@ -118,10 +118,7 @@ func installLayer4Alone() (clusterEnv, error) {
 			return clusterEnv{}, err
 		}
 	}
-	if err := poll(statusTimeout, "proxy pods to run on both nodes", func() (bool, string) {
-		phases, err := kubectlOut("-n", gatewayNamespace, "get", "pods", "-l", proxyPods, "-o", "jsonpath={.items[*].status.phase}")
-		return err == nil && phases == "Running Running", phases
-	}); err != nil {
+	if err := rollout("daemonset/node-lb-proxy"); err != nil {
 		return clusterEnv{}, err
 	}
 
@@ -504,8 +501,8 @@ func restarts(selector string) (int, error) {
 }
 
 func TestLayer4WithoutGatewayAPI(t *testing.T) {
-	if len(layer4.proxyReady) != 2 || slices.Contains(layer4.proxyReady, "True") {
-		t.Errorf("proxy Ready without the CRDs = %v, want two pods, neither ready", layer4.proxyReady)
+	if len(layer4.proxyReady) != 2 || slices.Contains(layer4.proxyReady, "False") {
+		t.Errorf("proxy Ready without the CRDs = %v, want two ready pods", layer4.proxyReady)
 	}
 	if layer4.proxyRestarts != 0 {
 		t.Errorf("proxy containers restarted %d times without the CRDs", layer4.proxyRestarts)

@@ -22,7 +22,7 @@ seconds and restart once to turn layer 7 on.
     kubectl -n node-lb-system rollout status daemonset/node-lb-proxy
 
 Until the CRDs are installed, the controller runs layer 4 alone and the proxy
-pods run but stay not ready and serve nothing.
+pods run, report ready and serve nothing.
 
 With the CRDs, the controller creates the GatewayClass `node-lb`, whose
 controller name is `node-lb.dvjn.dev/gateway`, if no GatewayClass of that name

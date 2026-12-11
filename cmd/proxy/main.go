@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"net/http"
 	"os"
 	"time"
 
@@ -112,12 +111,12 @@ func main() {
 	}
 }
 
-// idle runs without serving or being ready until the Gateway API CRDs are
-// installed, then returns so the pod restarts with them.
+// idle serves nothing until the Gateway API CRDs are installed, then returns
+// so the pod restarts with them. It reports ready meanwhile: without the CRDs
+// no group Service selects the pod.
 func idle(ctx context.Context, manager ctrl.Manager, installed func() (bool, error), restart func()) {
 	logger := ctrl.Log.WithName("setup")
-	notInstalled := errors.New("the Gateway API CRDs are not installed")
-	if err := manager.AddReadyzCheck("gateway-api", func(*http.Request) error { return notInstalled }); err != nil {
+	if err := manager.AddReadyzCheck("readyz", healthz.Ping); err != nil {
 		logger.Error(err, "unable to set up ready check")
 		os.Exit(1)
 	}
