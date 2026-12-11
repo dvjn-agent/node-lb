@@ -27,7 +27,7 @@ type Reconciler struct {
 	Loader  Loader
 	Options gatewayapi.Options
 	Proxy   proxy.Options
-	DataDir string
+	Caddy   caddyconfig.Options
 }
 
 func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result, error) {
@@ -36,7 +36,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result
 		return ctrl.Result{}, err
 	}
 	plan := gatewayapi.Resolve(snapshot, r.Options).Plan()
-	config, err := caddyconfig.Render(plan, proxy.ServedPorts(plan, snapshot.Services, r.Proxy), r.DataDir)
+	config, err := caddyconfig.Render(plan, proxy.ServedPorts(plan, snapshot.Services, r.Proxy), r.Caddy)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("rendering Caddy config: %w", err)
 	}

@@ -23,6 +23,7 @@ import (
 	"github.com/dvjn/node-lb/internal/domain"
 	"github.com/dvjn/node-lb/internal/endpoints"
 	"github.com/dvjn/node-lb/internal/proxy"
+	"github.com/dvjn/node-lb/internal/proxy/caddyconfig"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi"
 )
 
@@ -141,7 +142,7 @@ func TestServeLoadsTheRenderedConfigWithoutWriting(t *testing.T) {
 	c := newClient(t, w, append(objects(), groupService)...)
 
 	loader := &recordingLoader{}
-	serve := &Reconciler{Client: c, Loader: loader, Options: options, Proxy: proxyOptions, DataDir: "/data"}
+	serve := &Reconciler{Client: c, Loader: loader, Options: options, Proxy: proxyOptions, Caddy: caddyconfig.Options{DataDir: "/data"}}
 	if _, err := serve.Reconcile(context.Background(), ctrl.Request{}); err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +163,7 @@ func TestServeLoadsTheRenderedConfigWithoutWriting(t *testing.T) {
 func TestServeDoesNotLoadAfterAFailedList(t *testing.T) {
 	w := &writes{failOn: func(list client.ObjectList) bool { _, ok := list.(*gatewayv1.HTTPRouteList); return ok }}
 	loader := &recordingLoader{}
-	serve := &Reconciler{Client: newClient(t, w, objects()...), Loader: loader, Options: options, Proxy: proxyOptions, DataDir: "/data"}
+	serve := &Reconciler{Client: newClient(t, w, objects()...), Loader: loader, Options: options, Proxy: proxyOptions, Caddy: caddyconfig.Options{DataDir: "/data"}}
 	if _, err := serve.Reconcile(context.Background(), ctrl.Request{}); err == nil {
 		t.Error("reconcile reported success after a failed List")
 	}

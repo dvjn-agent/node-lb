@@ -17,17 +17,59 @@ import (
 // reloads.
 const GracePeriod = 10 * time.Second
 
+// AccessLogger names the loggers of the access logs; each server logs as
+// AccessLogger.<group>:<port>.
+const AccessLogger = "http.log.access"
+
+type Options struct {
+	// DataDir is Caddy's storage.
+	DataDir string
+	// CrowdSec, when set, bounces requests to some groups.
+	CrowdSec *CrowdSec
+}
+
+// CrowdSec runs a CrowdSec bouncer in front of every route of Groups. It
+// fails open: while the LAPI or the AppSec component is unreachable,
+// requests are served.
+type CrowdSec struct {
+	APIURL string
+	// APIKey is the bouncer key, or a Caddy placeholder such as
+	// {env.NAME} or {file.PATH} that Caddy replaces when it loads the config.
+	APIKey string
+	// AppSecURL, when set, also sends every request to the AppSec component.
+	AppSecURL string
+	Groups    []string
+}
+
 // Render builds the Caddy config for the served servers of every group.
 // Each (group, listener port) pair becomes one Caddy server on its internal
 // port, so routes and certificates never cross groups.
-func Render(plan proxy.Plan, ports proxy.PortMap, dataDir string) ([]byte, error) {
+func Render(plan proxy.Plan, ports proxy.PortMap, opts Options) ([]byte, error) {
 	cfg := config{
-		Admin:   admin{Disabled: true, Config: adminConfig{Persist: false}},
-		Storage: storage{Module: "file_system", Root: dataDir},
+		Admin: admin{Disabled: true, Config: adminConfig{Persist: false}},
+		Logging: logging{Logs: map[string]logConfig{
+			"default": {Exclude: []string{AccessLogger}},
+			"access": {
+				Writer:  &logModule{Output: "stdout"},
+				Encoder: &logModule{Format: "json"},
+				Include: []string{AccessLogger},
+			},
+		}},
+		Storage: storage{Module: "file_system", Root: opts.DataDir},
 		Apps: apps{
 			HTTP: httpApp{GracePeriod: GracePeriod.String(), Servers: map[string]*server{}},
 			TLS:  tlsApp{DisableOCSPStapling: true, DisableStorageCheck: true, DisableStorageClean: true},
 		},
+	}
+	if cs := opts.CrowdSec; cs != nil {
+		cfg.Apps.CrowdSec = &crowdSecApp{
+			APIURL:          cs.APIURL,
+			APIKey:          cs.APIKey,
+			AppSecURL:       cs.AppSecURL,
+			EnableStreaming: true,
+			EnableHardFails: false,
+			AppSecFailOpen:  true,
+		}
 	}
 
 	var pems []pemCertificate
@@ -46,6 +88,10 @@ func Render(plan proxy.Plan, ports proxy.PortMap, dataDir string) ([]byte, error
 			srv, err := renderServer(planned, internal)
 			if err != nil {
 				return nil, fmt.Errorf("server %s: %w", name, err)
+			}
+			srv.Logs = serverLogs{DefaultLoggerName: name}
+			if cs := opts.CrowdSec; cs != nil && slices.Contains(cs.Groups, group.Name) {
+				srv.Routes = append([]route{bouncer(cs)}, srv.Routes...)
 			}
 			cfg.Apps.HTTP.Servers[name] = srv
 			for _, host := range planned.Hosts {
@@ -163,6 +209,15 @@ func actionHandler(action proxy.Action, planned proxy.Server) handler {
 		h.LoadBalancing.SelectionPolicy.Policy = "weighted_round_robin"
 	}
 	return h
+}
+
+// bouncer matches every request and passes on the ones CrowdSec allows.
+func bouncer(cs *CrowdSec) route {
+	r := route{Handle: []handler{{Handler: "crowdsec"}}}
+	if cs.AppSecURL != "" {
+		r.Handle = append(r.Handle, handler{Handler: "appsec"})
+	}
+	return r
 }
 
 func notFound() route {
