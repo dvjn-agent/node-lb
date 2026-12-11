@@ -275,3 +275,11 @@ updates them in place. Delete nothing by hand:
   Lease `proxy.node-lb.dvjn.dev` and its Role and RoleBinding `node-lb-proxy`.
 
 With Flux or another tool that prunes, point it at `deploy/node-lb.yaml` alone.
+The tool then deletes the GatewayClass `node-lb` and the Role and RoleBinding
+`node-lb-proxy`, because the new file does not hold them. Expect a short
+layer 7 interruption while the controller recreates the class and the group
+Services; it recovers on its own, and the group addresses stay the same. To
+avoid the interruption, annotate those three objects with
+`kustomize.toolkit.fluxcd.io/prune: disabled` before the upgrade; the
+controller still removes the Role and RoleBinding when they are no longer
+needed.

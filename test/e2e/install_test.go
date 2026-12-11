@@ -28,6 +28,11 @@ const (
 	retiredLease   = "proxy.node-lb.dvjn.dev"
 
 	installTimeout = 3 * time.Minute
+
+	// recoveryTimeout bounds the layer 7 interruption of an upgrade by a
+	// tool that prunes what the new manifest no longer holds.
+	recoveryTimeout = 2 * time.Minute
+	applySet        = "node-lb-e2e"
 )
 
 // layer4Result is what installing without the Gateway API CRDs showed.
@@ -55,17 +60,24 @@ type probeFailure struct {
 }
 
 type upgradeResult struct {
-	from             string
+	from string
+	// prune applies both releases as one ApplySet, so the upgrade deletes
+	// what only the previous release's files held.
+	prune            bool
 	before, after    groupSnapshot
 	failures         []probeFailure
 	probes           int
 	leftovers        string
 	leftoversChecked bool
+
+	appliedAt, recoveredAt time.Time
+	recovery               string
 }
 
 var (
 	layer4  layer4Result
 	upgrade *upgradeResult
+	pruned  *upgradeResult
 )
 
 // install runs the three install phases: layer 4 alone without the CRDs,
@@ -84,10 +96,16 @@ func install() error {
 		return applyCurrent()
 	}
 	upgrade = &upgradeResult{from: from}
-	if err := installPrevious(e, from); err != nil {
-		return fmt.Errorf("installing %s: %w", from, err)
+	pruned = &upgradeResult{from: from, prune: true}
+	for _, r := range []*upgradeResult{upgrade, pruned} {
+		if err := installPrevious(e, r); err != nil {
+			return fmt.Errorf("installing %s (prune %v): %w", from, r.prune, err)
+		}
+		if err := upgradeToCurrent(e, r); err != nil {
+			return fmt.Errorf("upgrading from %s (prune %v): %w", from, r.prune, err)
+		}
 	}
-	return upgradeToCurrent(e)
+	return nil
 }
 
 func installLayer4Alone() (clusterEnv, error) {
@@ -164,8 +182,8 @@ func installLayer4Alone() (clusterEnv, error) {
 	return e, err
 }
 
-func installPrevious(e clusterEnv, version string) error {
-	image := "ghcr.io/dvjn/node-lb:" + strings.TrimPrefix(version, "v")
+func installPrevious(e clusterEnv, r *upgradeResult) error {
+	image := "ghcr.io/dvjn/node-lb:" + strings.TrimPrefix(r.from, "v")
 	if err := stream("docker", "pull", "--platform", "linux/amd64", image); err != nil {
 		return err
 	}
@@ -174,14 +192,21 @@ func installPrevious(e clusterEnv, version string) error {
 	}); err != nil {
 		return err
 	}
+	var files []string
 	for _, name := range []string{"node-lb.yaml", "proxy.yaml"} {
-		manifest, err := fetchRelease(version, name)
+		manifest, err := fetchRelease(r.from, name)
 		if err != nil {
 			return err
 		}
-		if err := applyManifest(strings.ReplaceAll(manifest, manifestImage, image)); err != nil {
+		file, err := writeTemp(name, strings.ReplaceAll(manifest, manifestImage, image))
+		if err != nil {
 			return err
 		}
+		defer os.Remove(file)
+		files = append(files, file)
+	}
+	if err := apply(r.prune, files...); err != nil {
+		return err
 	}
 	for _, workload := range []string{"deployment/node-lb-controller", "daemonset/node-lb-agent", "daemonset/node-lb-proxy"} {
 		if err := rollout(workload); err != nil {
@@ -213,24 +238,39 @@ func installPrevious(e clusterEnv, version string) error {
 		return err
 	}
 	var err error
-	upgrade.before, err = snapshotUpgradeGroup()
+	r.before, err = snapshotUpgradeGroup()
 	return err
 }
 
-func upgradeToCurrent(e clusterEnv) error {
+func upgradeToCurrent(e clusterEnv, r *upgradeResult) error {
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		probe(e, stop)
+		probe(r, e, stop)
 	}()
-	err := applyCurrent()
+	r.appliedAt = time.Now()
+	manifest, err := renderManifest("node-lb.yaml")
+	if err == nil {
+		defer os.Remove(manifest)
+		err = apply(r.prune, manifest)
+	}
+	if err == nil && r.prune {
+		err = awaitRecovery(r, e)
+	}
+	if err == nil {
+		for _, workload := range []string{"deployment/node-lb-controller", "daemonset/node-lb-agent", "daemonset/node-lb-proxy"} {
+			if err = rollout(workload); err != nil {
+				break
+			}
+		}
+	}
 	if err == nil {
 		err = poll(installTimeout, "the 0.2.0 proxy lease and Role to be retired", func() (bool, string) {
 			out, err := kubectlOut("-n", gatewayNamespace, "get", "lease/"+retiredLease, "role/"+retiredName, "rolebinding/"+retiredName,
 				"--ignore-not-found", "-o", "name")
-			upgrade.leftovers, upgrade.leftoversChecked = out, err == nil
+			r.leftovers, r.leftoversChecked = out, err == nil
 			return err == nil && out == "", out
 		})
 	}
@@ -242,7 +282,7 @@ func upgradeToCurrent(e clusterEnv) error {
 	if err != nil {
 		return err
 	}
-	if upgrade.after, err = snapshotUpgradeGroup(); err != nil {
+	if r.after, err = snapshotUpgradeGroup(); err != nil {
 		return err
 	}
 
@@ -273,9 +313,73 @@ func applyCurrent() error {
 	return nil
 }
 
+// awaitRecovery waits until layer 7 serves the upgrade Gateway again after a
+// pruning apply: the class is back and Accepted, the Gateway is Programmed
+// on its old address, its group Service exists, and five probes in a row
+// succeeded.
+func awaitRecovery(r *upgradeResult, e clusterEnv) error {
+	deadline := r.appliedAt.Add(recoveryTimeout)
+	client := newGatewayClient()
+	streak := 0
+	for time.Now().Before(deadline) {
+		class, _ := kubectlOut("get", "gatewayclass", "node-lb", "--ignore-not-found", "-o",
+			`jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)
+		programmed, _ := gatewayField("up", `{.status.conditions[?(@.type=="Programmed")].status}`)
+		address, _ := gatewayField("up", "{.status.addresses[*].value}")
+		services, _ := kubectlOut("-n", gatewayNamespace, "get", "services", "-l", groupServices+",node-lb.dvjn.dev/group=default", "-o", "name")
+		got, err := upGet(client, e)
+		if err == nil && got.code == 200 {
+			streak++
+		} else {
+			streak = 0
+		}
+		r.recovery = fmt.Sprintf("class Accepted %q, Gateway Programmed %q on %q, Services %q, %d good requests in a row",
+			class, programmed, address, services, streak)
+		if class == "True" && programmed == "True" && address == e.defaultIP && services != "" && streak >= 5 {
+			r.recoveredAt = time.Now()
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return fmt.Errorf("layer 7 did not recover within %s of the pruning apply: %s", recoveryTimeout, r.recovery)
+}
+
+// apply applies files; with prune they form one ApplySet and anything an
+// earlier apply of the set held that they lack is deleted.
+func apply(prune bool, files ...string) error {
+	args := []string{"apply"}
+	if prune {
+		args = append(args, "-n", gatewayNamespace, "--prune", "--applyset="+applySet)
+	}
+	for _, file := range files {
+		args = append(args, "-f", file)
+	}
+	fmt.Fprintf(os.Stderr, "+ kubectl %s\n", strings.Join(args, " "))
+	cmd := exec.Command("kubectl", args...)
+	cmd.Env = append(os.Environ(), "KUBECTL_APPLYSET=true")
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("kubectl %s: %w", strings.Join(args, " "), err)
+	}
+	return nil
+}
+
+func writeTemp(name, content string) (string, error) {
+	file, err := os.CreateTemp("", "e2e-"+strings.TrimSuffix(name, ".yaml")+"-*.yaml")
+	if err != nil {
+		return "", err
+	}
+	if _, err := file.WriteString(content); err != nil {
+		file.Close()
+		os.Remove(file.Name())
+		return "", err
+	}
+	return file.Name(), file.Close()
+}
+
 // probe sends one request on a new connection every 200ms until stop and
 // records every failure.
-func probe(e clusterEnv, stop <-chan struct{}) {
+func probe(r *upgradeResult, e clusterEnv, stop <-chan struct{}) {
 	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
@@ -286,12 +390,12 @@ func probe(e clusterEnv, stop <-chan struct{}) {
 		case <-ticker.C:
 		}
 		got, err := upGet(client, e)
-		upgrade.probes++
+		r.probes++
 		switch {
 		case err != nil:
-			upgrade.failures = append(upgrade.failures, probeFailure{time.Now(), err.Error()})
+			r.failures = append(r.failures, probeFailure{time.Now(), err.Error()})
 		case got.code != 200 || !strings.HasPrefix(got.body, "up-web-"):
-			upgrade.failures = append(upgrade.failures, probeFailure{time.Now(), fmt.Sprintf("%d %q", got.code, got.body)})
+			r.failures = append(r.failures, probeFailure{time.Now(), fmt.Sprintf("%d %q", got.code, got.body)})
 		}
 	}
 }
@@ -440,6 +544,37 @@ func TestUpgradeFromPreviousRelease(t *testing.T) {
 
 // selfReviews are what every authenticated user may create.
 var selfReviews = []string{"selfsubjectaccessreviews", "selfsubjectrulesreviews", "selfsubjectreviews"}
+
+// A tool that prunes, such as Flux, deletes 0.2.0's GatewayClass and proxy
+// Role on the upgrade. Layer 7 may stop briefly but must come back on its
+// own and stay up.
+func TestPruningUpgradeRecovers(t *testing.T) {
+	if pruned == nil {
+		t.Skip("E2E_UPGRADE_FROM is empty")
+	}
+	r := pruned
+	if r.recoveredAt.IsZero() {
+		t.Fatalf("no recovery: %s", r.recovery)
+	}
+	interruption := time.Duration(0)
+	if len(r.failures) > 0 {
+		interruption = r.failures[len(r.failures)-1].at.Sub(r.failures[0].at) + 200*time.Millisecond
+	}
+	t.Logf("recovered %s after the pruning apply; %d of %d requests failed over %s; group Service UID changed: %v",
+		r.recoveredAt.Sub(r.appliedAt).Round(100*time.Millisecond), len(r.failures), r.probes,
+		interruption.Round(100*time.Millisecond), r.before.UID != r.after.UID)
+	for _, failure := range r.failures {
+		if failure.at.After(r.recoveredAt) {
+			t.Errorf("request failed after recovery, at %s: %s", failure.at.Format(time.RFC3339Nano), failure.err)
+		}
+	}
+	if r.before.IP != r.after.IP {
+		t.Errorf("the group address moved from %q to %q", r.before.IP, r.after.IP)
+	}
+	if !r.leftoversChecked || r.leftovers != "" {
+		t.Errorf("0.2.0 leftovers remain: %q", r.leftovers)
+	}
+}
 
 func TestProxyIsReadOnly(t *testing.T) {
 	const account = "system:serviceaccount:node-lb-system:node-lb-proxy"
