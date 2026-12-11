@@ -1,4 +1,4 @@
-package gatewayapi
+package proxy
 
 import (
 	"crypto/sha256"
@@ -15,7 +15,6 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/dvjn/node-lb/internal/domain"
-	"github.com/dvjn/node-lb/internal/proxy"
 )
 
 // ServiceName derives a valid DNS-1035 label of at most 63 characters from a
@@ -39,17 +38,10 @@ func ServiceName(group string) string {
 
 // DesiredService is the Service that exposes a group's internal ports
 // through node-lb. It is nil when nothing is allocated.
-func DesiredService(group *Group, ports map[int32]int32, o proxy.Options) *corev1.Service {
+func DesiredService(group Group, ports map[int32]int32, o Options) *corev1.Service {
 	if len(ports) == 0 {
 		return nil
 	}
-	var members []string
-	for _, gateway := range group.Gateways {
-		if gateway.Served() {
-			members = append(members, gateway.Key.String())
-		}
-	}
-	slices.Sort(members)
 
 	service := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
@@ -59,7 +51,7 @@ func DesiredService(group *Group, ports map[int32]int32, o proxy.Options) *corev
 				ManagedByLabel:    ManagedByValue,
 				domain.GroupLabel: group.Name,
 			},
-			Annotations: map[string]string{GatewaysAnnotation: strings.Join(members, ",")},
+			Annotations: map[string]string{MembersAnnotation: strings.Join(group.Members, ",")},
 		},
 		Spec: corev1.ServiceSpec{
 			Type:                          corev1.ServiceTypeLoadBalancer,
@@ -82,7 +74,7 @@ func DesiredService(group *Group, ports map[int32]int32, o proxy.Options) *corev
 	return service
 }
 
-// MergeService applies the fields the gateway owns onto a copy of the live
+// MergeService applies the fields the controller owns onto a copy of the live
 // Service. Foreign annotations, such as node-lb's bound record, survive.
 // loadBalancerClass is immutable and left alone.
 func MergeService(live, desired *corev1.Service) (*corev1.Service, bool) {
@@ -91,7 +83,7 @@ func MergeService(live, desired *corev1.Service) (*corev1.Service, bool) {
 	if merged.Annotations == nil {
 		merged.Annotations = map[string]string{}
 	}
-	merged.Annotations[GatewaysAnnotation] = desired.Annotations[GatewaysAnnotation]
+	merged.Annotations[MembersAnnotation] = desired.Annotations[MembersAnnotation]
 	merged.Spec.Type = desired.Spec.Type
 	merged.Spec.ExternalTrafficPolicy = desired.Spec.ExternalTrafficPolicy
 	merged.Spec.Selector = maps.Clone(desired.Spec.Selector)

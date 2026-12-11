@@ -1,5 +1,5 @@
 // Package gatewayapi resolves Gateway API objects into the model that both the
-// Caddy config and the status are derived from.
+// serving plan and the status are derived from.
 package gatewayapi
 
 import (
@@ -8,18 +8,7 @@ import (
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
-const (
-	DefaultControllerName gatewayv1.GatewayController = "node-lb.dvjn.dev/gateway"
-
-	ManagedByLabel = "app.kubernetes.io/managed-by"
-	ManagedByValue = "node-lb-proxy"
-
-	// GatewaysAnnotation lists the member Gateways of a group Service.
-	GatewaysAnnotation = "node-lb.dvjn.dev/gateways"
-
-	PodLabel      = "app.kubernetes.io/name"
-	PodLabelValue = "node-lb-proxy"
-)
+const DefaultControllerName gatewayv1.GatewayController = "node-lb.dvjn.dev/gateway"
 
 type Options struct {
 	ControllerName gatewayv1.GatewayController

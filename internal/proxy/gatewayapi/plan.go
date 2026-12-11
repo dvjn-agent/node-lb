@@ -47,10 +47,7 @@ func planServer(group *Group, port int32) proxy.Server {
 }
 
 func planHost(listener *Listener) proxy.Host {
-	host := proxy.Host{Hostname: listener.Hostname}
-	if listener.Certificate != nil {
-		host.Certificate = &proxy.Certificate{Tag: listener.Certificate.Tag, Cert: listener.Certificate.Cert, Key: listener.Certificate.Key}
-	}
+	host := proxy.Host{Hostname: listener.Hostname, Certificate: listener.Certificate}
 	for _, attachment := range listener.Routes {
 		source := proxy.Source{
 			Kind:      "HTTPRoute",
@@ -64,7 +61,7 @@ func planHost(listener *Listener) proxy.Host {
 				for i, match := range rule.Matches {
 					host.Routes = append(host.Routes, proxy.Route{
 						Hostname: hostname,
-						Match:    proxy.Match{Path: proxy.PathMatch{Type: proxy.PathType(match.Type), Value: match.Value}},
+						Match:    proxy.Match{Path: match},
 						Action:   action,
 						Source:   source,
 						Rule:     rule.Index,

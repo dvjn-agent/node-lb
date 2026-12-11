@@ -33,8 +33,8 @@ func (r *ServeReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.R
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	model := gatewayapi.Resolve(snapshot, r.Options)
-	config, err := caddyconfig.Render(model.Plan(), gatewayapi.ServedPorts(model, snapshot.Services, r.Proxy), r.DataDir)
+	plan := gatewayapi.Resolve(snapshot, r.Options).Plan()
+	config, err := caddyconfig.Render(plan, proxy.ServedPorts(plan, snapshot.Services, r.Proxy), r.DataDir)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("rendering Caddy config: %w", err)
 	}

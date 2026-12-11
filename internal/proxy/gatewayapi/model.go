@@ -71,7 +71,7 @@ type Listener struct {
 	// or empty.
 	CertReason  string
 	CertMessage string
-	Certificate *Certificate
+	Certificate *proxy.Certificate
 	// HTTPRouteAllowed is false when allowedRoutes.kinds excludes HTTPRoute.
 	HTTPRouteAllowed bool
 	InvalidKinds     bool
@@ -88,13 +88,6 @@ func (l *Listener) HoldsPort() bool { return l.Supported && l.Conflict == "" }
 // Served reports whether the listener is rendered into Caddy.
 func (l *Listener) Served() bool {
 	return l.HoldsPort() && l.CertReason == "" && l.HTTPRouteAllowed
-}
-
-type Certificate struct {
-	// Tag selects the certificate inside Caddy; it names the Gateway listener.
-	Tag  string
-	Cert []byte
-	Key  []byte
 }
 
 // Group is the set of accepted Gateways that share one node-lb group, and so
@@ -138,15 +131,10 @@ type Parent struct {
 
 type Rule struct {
 	Index    int
-	Matches  []PathMatch
+	Matches  []proxy.PathMatch
 	Redirect *gatewayv1.HTTPRequestRedirectFilter
 	// Upstreams is empty when no backendRef has a ready endpoint; the rule
 	// then answers 500.
 	Upstreams []proxy.Upstream
 	Weighted  bool
-}
-
-type PathMatch struct {
-	Type  gatewayv1.PathMatchType
-	Value string
 }

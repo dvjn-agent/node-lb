@@ -142,7 +142,7 @@ func reconcileStatus(t *testing.T, r *StatusReconciler) {
 func groupService(t *testing.T, c client.Client) *corev1.Service {
 	t.Helper()
 	var svc corev1.Service
-	if err := c.Get(context.Background(), types.NamespacedName{Namespace: proxyOptions.Namespace, Name: gatewayapi.ServiceName("public")}, &svc); err != nil {
+	if err := c.Get(context.Background(), types.NamespacedName{Namespace: proxyOptions.Namespace, Name: proxy.ServiceName("public")}, &svc); err != nil {
 		t.Fatalf("group Service: %v", err)
 	}
 	return &svc
@@ -169,7 +169,7 @@ func TestServeLoadsTheRenderedConfigWithoutWriting(t *testing.T) {
 		t.Fatal(err)
 	}
 	model := gatewayapi.Resolve(snapshot, options)
-	want, err := caddyconfig.Render(model.Plan(), gatewayapi.ServedPorts(model, snapshot.Services, proxyOptions), "/data")
+	want, err := caddyconfig.Render(model.Plan(), proxy.ServedPorts(model.Plan(), snapshot.Services, proxyOptions), "/data")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestStatusManagesTheGroupService(t *testing.T) {
 	}
 	reconcileStatus(t, r)
 	var gone corev1.Service
-	if err := c.Get(context.Background(), types.NamespacedName{Namespace: proxyOptions.Namespace, Name: gatewayapi.ServiceName("public")}, &gone); err == nil {
+	if err := c.Get(context.Background(), types.NamespacedName{Namespace: proxyOptions.Namespace, Name: proxy.ServiceName("public")}, &gone); err == nil {
 		t.Error("the group Service survived its last Gateway")
 	}
 	var unrelated corev1.Service

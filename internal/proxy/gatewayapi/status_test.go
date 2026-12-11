@@ -13,6 +13,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	"github.com/dvjn/node-lb/internal/proxy"
 )
 
 var now = metav1.NewTime(epoch.Add(time.Hour))
@@ -121,8 +123,8 @@ func TestGatewayWithoutAServedListener(t *testing.T) {
 	if status.Addresses != nil {
 		t.Errorf("a Gateway serving nothing got addresses %+v", status.Addresses)
 	}
-	desired := DesiredService(m.Groups[0], map[int32]int32{80: 10080}, testProxyOptions)
-	if got := desired.Annotations[GatewaysAnnotation]; got != "apps/holder" {
+	desired := proxy.DesiredService(m.Plan().Groups[0], map[int32]int32{80: 10080}, testProxyOptions)
+	if got := desired.Annotations[proxy.MembersAnnotation]; got != "apps/holder" {
 		t.Errorf("members annotation = %q, want only apps/holder", got)
 	}
 }
@@ -334,11 +336,12 @@ func TestExternalDNSPublishesWhatIsServed(t *testing.T) {
 		},
 	}
 	m := Resolve(s, testOptions)
-	ports, exhausted := AllocatePorts(m, nil, testProxyOptions)
+	plan := m.Plan()
+	ports, exhausted := proxy.AllocatePorts(plan, nil, testProxyOptions)
 	var services []corev1.Service
 	ips := map[string]string{"default": "192.0.2.1", "internal": "198.51.100.1"}
-	for _, group := range m.Groups {
-		svc := DesiredService(group, ports[group.Name], testProxyOptions)
+	for _, group := range plan.Groups {
+		svc := proxy.DesiredService(group, ports[group.Name], testProxyOptions)
 		svc.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{IP: ips[group.Name]}}
 		services = append(services, *svc)
 	}
@@ -347,7 +350,7 @@ func TestExternalDNSPublishesWhatIsServed(t *testing.T) {
 	for i := range gateways {
 		for _, g := range m.Gateways {
 			if g.Key == (types.NamespacedName{Namespace: gateways[i].Namespace, Name: gateways[i].Name}) {
-				ApplyGatewayStatus(&gateways[i], GatewayStatus(g, GroupService(services, g.Group, testProxyOptions), exhausted[g.Group]), now)
+				ApplyGatewayStatus(&gateways[i], GatewayStatus(g, proxy.GroupService(services, g.Group, testProxyOptions), exhausted[g.Group]), now)
 			}
 		}
 	}

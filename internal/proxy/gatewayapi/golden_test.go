@@ -50,10 +50,11 @@ func checkGolden(t *testing.T, name string, value any) {
 func TestStatusGolden(t *testing.T) {
 	s := richSnapshot(t)
 	m := Resolve(s, testOptions)
-	ports, exhausted := AllocatePorts(m, nil, testProxyOptions)
+	plan := m.Plan()
+	ports, exhausted := proxy.AllocatePorts(plan, nil, testProxyOptions)
 	var services []corev1.Service
-	for _, group := range m.Groups {
-		if svc := DesiredService(group, ports[group.Name], testProxyOptions); svc != nil {
+	for _, group := range plan.Groups {
+		if svc := proxy.DesiredService(group, ports[group.Name], testProxyOptions); svc != nil {
 			svc.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{IP: groupIPs[group.Name]}}
 			services = append(services, *svc)
 		}
@@ -71,7 +72,7 @@ func TestStatusGolden(t *testing.T) {
 	}
 	for _, g := range m.Gateways {
 		updated := g.Gateway.DeepCopy()
-		ApplyGatewayStatus(updated, GatewayStatus(g, GroupService(services, g.Group, testProxyOptions), exhausted[g.Group]), now)
+		ApplyGatewayStatus(updated, GatewayStatus(g, proxy.GroupService(services, g.Group, testProxyOptions), exhausted[g.Group]), now)
 		golden.Gateways[g.Key.String()] = updated.Status
 	}
 	for _, r := range m.Routes {
@@ -87,19 +88,19 @@ func TestStatusGolden(t *testing.T) {
 func TestServicesGolden(t *testing.T) {
 	o := testProxyOptions
 	o.LoadBalancerClass = "node-lb.dvjn.dev/lb"
-	m := Resolve(richSnapshot(t), testOptions)
+	plan := Resolve(richSnapshot(t), testOptions).Plan()
 
-	fresh, freshExhausted := AllocatePorts(m, nil, o)
+	fresh, freshExhausted := proxy.AllocatePorts(plan, nil, o)
 	var desired []*corev1.Service
-	for _, group := range m.Groups {
-		desired = append(desired, DesiredService(group, fresh[group.Name], o))
+	for _, group := range plan.Groups {
+		desired = append(desired, proxy.DesiredService(group, fresh[group.Name], o))
 	}
 
 	live := groupService("default", map[int32]int32{80: 12345, 9999: 12399})
 	live.ResourceVersion = "7"
 	live.Labels[domain.GroupLabel] = "default"
 	live.Labels["stray"] = "x"
-	live.Annotations = map[string]string{domain.BoundAnnotation: "192.0.2.1/TCP/80", GatewaysAnnotation: "infra/old"}
+	live.Annotations = map[string]string{domain.BoundAnnotation: "192.0.2.1/TCP/80", proxy.MembersAnnotation: "infra/old"}
 	live.Spec.Type = corev1.ServiceTypeLoadBalancer
 	live.Spec.ClusterIP = "10.96.0.20"
 	live.Spec.Ports[0].Name = "tcp-80"
@@ -109,13 +110,13 @@ func TestServicesGolden(t *testing.T) {
 	taken.Spec.Ports = append(taken.Spec.Ports, corev1.ServicePort{Port: 80, TargetPort: intstr.FromString("http")})
 	published := []corev1.Service{live, taken}
 
-	kept, keptExhausted := AllocatePorts(m, published, o)
+	kept, keptExhausted := proxy.AllocatePorts(plan, published, o)
 	var merged []*corev1.Service
 	var changed []bool
-	for _, group := range m.Groups {
-		want := DesiredService(group, kept[group.Name], o)
-		if current := GroupService(published, group.Name, o); current != nil {
-			result, didChange := MergeService(current, want)
+	for _, group := range plan.Groups {
+		want := proxy.DesiredService(group, kept[group.Name], o)
+		if current := proxy.GroupService(published, group.Name, o); current != nil {
+			result, didChange := proxy.MergeService(current, want)
 			merged, changed = append(merged, result), append(changed, didChange)
 		}
 	}

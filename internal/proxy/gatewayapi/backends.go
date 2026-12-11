@@ -17,10 +17,10 @@ func resolveRules(route *gatewayv1.HTTPRoute, services map[types.NamespacedName]
 	for i, spec := range route.Spec.Rules {
 		rule := &Rule{Index: i}
 		for _, match := range spec.Matches {
-			path := PathMatch{Type: gatewayv1.PathMatchPathPrefix, Value: "/"}
+			path := proxy.PathMatch{Type: proxy.PathPrefix, Value: "/"}
 			if match.Path != nil {
 				if match.Path.Type != nil {
-					path.Type = *match.Path.Type
+					path.Type = proxy.PathType(*match.Path.Type)
 				}
 				if match.Path.Value != nil {
 					path.Value = *match.Path.Value
@@ -29,7 +29,7 @@ func resolveRules(route *gatewayv1.HTTPRoute, services map[types.NamespacedName]
 			rule.Matches = append(rule.Matches, path)
 		}
 		if len(rule.Matches) == 0 {
-			rule.Matches = []PathMatch{{Type: gatewayv1.PathMatchPathPrefix, Value: "/"}}
+			rule.Matches = []proxy.PathMatch{{Type: proxy.PathPrefix, Value: "/"}}
 		}
 		for _, filter := range spec.Filters {
 			if filter.Type == gatewayv1.HTTPRouteFilterRequestRedirect {

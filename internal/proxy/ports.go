@@ -1,4 +1,4 @@
-package gatewayapi
+package proxy
 
 import (
 	"fmt"
@@ -6,8 +6,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
-
-	"github.com/dvjn/node-lb/internal/proxy"
 )
 
 // Internal ports are where Caddy listens inside the pod; each (group,
@@ -20,16 +18,16 @@ const (
 // AllocatePorts keeps every internal port already published on a group's
 // Service, then places new ones at a hash-preferred free port. The second
 // result names groups for which the range ran out.
-func AllocatePorts(m Model, services []corev1.Service, o proxy.Options) (proxy.PortMap, map[string]bool) {
-	allocated := proxy.PortMap{}
+func AllocatePorts(plan Plan, services []corev1.Service, o Options) (PortMap, map[string]bool) {
+	allocated := PortMap{}
 	used := map[int32]bool{}
-	for _, group := range m.Groups {
-		if len(group.Ports) == 0 {
+	for _, group := range plan.Groups {
+		if len(group.Servers) == 0 {
 			continue
 		}
 		allocated[group.Name] = map[int32]int32{}
 		published := publishedPorts(GroupService(services, group.Name, o))
-		for _, port := range group.Ports {
+		for _, port := range group.Ports() {
 			if target, ok := published[port]; ok && !used[target] {
 				allocated[group.Name][port] = target
 				used[target] = true
@@ -38,8 +36,8 @@ func AllocatePorts(m Model, services []corev1.Service, o proxy.Options) (proxy.P
 	}
 
 	exhausted := map[string]bool{}
-	for _, group := range m.Groups {
-		for _, port := range group.Ports {
+	for _, group := range plan.Groups {
+		for _, port := range group.Ports() {
 			if _, ok := allocated[group.Name][port]; ok {
 				continue
 			}
@@ -68,15 +66,15 @@ func freePort(key string, used map[int32]bool) (int32, bool) {
 	return 0, false
 }
 
-// ServedPorts reads the internal ports the leader has published. A pod
+// ServedPorts reads the internal ports published on the group Services. A pod
 // serves a listener port only once its group's Service maps it, and never
 // serves one internal port for two groups.
-func ServedPorts(m Model, services []corev1.Service, o proxy.Options) proxy.PortMap {
-	served := proxy.PortMap{}
+func ServedPorts(plan Plan, services []corev1.Service, o Options) PortMap {
+	served := PortMap{}
 	used := map[int32]bool{}
-	for _, group := range m.Groups {
+	for _, group := range plan.Groups {
 		published := publishedPorts(GroupService(services, group.Name, o))
-		for _, port := range group.Ports {
+		for _, port := range group.Ports() {
 			target, ok := published[port]
 			if !ok || used[target] {
 				continue
@@ -92,7 +90,7 @@ func ServedPorts(m Model, services []corev1.Service, o proxy.Options) proxy.Port
 }
 
 // GroupService returns the managed Service of a group, or nil.
-func GroupService(services []corev1.Service, group string, o proxy.Options) *corev1.Service {
+func GroupService(services []corev1.Service, group string, o Options) *corev1.Service {
 	name := ServiceName(group)
 	for i := range services {
 		service := &services[i]

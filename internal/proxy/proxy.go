@@ -3,6 +3,18 @@
 // ports and the group Services.
 package proxy
 
+const (
+	ManagedByLabel = "app.kubernetes.io/managed-by"
+	ManagedByValue = "node-lb-proxy"
+
+	// MembersAnnotation lists the objects a group Service serves. Its name
+	// predates other inputs than Gateways and is kept for adoption.
+	MembersAnnotation = "node-lb.dvjn.dev/gateways"
+
+	PodLabel      = "app.kubernetes.io/name"
+	PodLabelValue = "node-lb-proxy"
+)
+
 type Options struct {
 	// Namespace holds the group Services; it is the proxy pods' namespace.
 	Namespace         string

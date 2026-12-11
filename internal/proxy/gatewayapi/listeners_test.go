@@ -9,6 +9,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	"github.com/dvjn/node-lb/internal/proxy"
 )
 
 func TestClassAcceptance(t *testing.T) {
@@ -308,7 +310,7 @@ func TestTLSOptionsAreRefused(t *testing.T) {
 		t.Errorf("listener Accepted = %+v, want UnsupportedValue", c)
 	}
 
-	ports, _ := AllocatePorts(m, nil, testProxyOptions)
+	ports, _ := proxy.AllocatePorts(m.Plan(), nil, testProxyOptions)
 	if len(m.Groups) != 1 || len(m.Groups[0].Gateways) != 1 || len(ports["default"]) != 1 || ports["default"][443] != 0 {
 		t.Errorf("refused Gateway or listener contributed to the group: groups %+v ports %v", m.Groups, ports)
 	}

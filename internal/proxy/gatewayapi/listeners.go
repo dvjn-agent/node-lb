@@ -85,7 +85,7 @@ func resolveCertificate(gateway *gatewayv1.Gateway, spec gatewayv1.Listener, lis
 	}
 }
 
-func checkCertificateRef(gateway *gatewayv1.Gateway, ref gatewayv1.SecretObjectReference, secrets map[types.NamespacedName]*corev1.Secret) (string, string, *Certificate) {
+func checkCertificateRef(gateway *gatewayv1.Gateway, ref gatewayv1.SecretObjectReference, secrets map[types.NamespacedName]*corev1.Secret) (string, string, *proxy.Certificate) {
 	invalid := string(gatewayv1.ListenerReasonInvalidCertificateRef)
 	if (ref.Group != nil && *ref.Group != "") || (ref.Kind != nil && *ref.Kind != "Secret") {
 		return invalid, "certificateRefs must be core Secrets", nil
@@ -104,7 +104,7 @@ func checkCertificateRef(gateway *gatewayv1.Gateway, ref gatewayv1.SecretObjectR
 	if _, err := tls.X509KeyPair(cert, key); err != nil {
 		return invalid, fmt.Sprintf("Secret %s does not hold a valid certificate and key: %v", name, err), nil
 	}
-	return "", "", &Certificate{Cert: cert, Key: key}
+	return "", "", &proxy.Certificate{Cert: cert, Key: key}
 }
 
 type portClaim struct {

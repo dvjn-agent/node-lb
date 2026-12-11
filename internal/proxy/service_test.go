@@ -1,4 +1,4 @@
-package gatewayapi
+package proxy
 
 import (
 	"regexp"
@@ -29,7 +29,7 @@ func TestServiceName(t *testing.T) {
 
 func TestDesiredService(t *testing.T) {
 	m := twoGroups()
-	o := testProxyOptions
+	o := testOptions
 	o.LoadBalancerClass = "node-lb.dvjn.dev/lb"
 	svc := DesiredService(m.Groups[0], map[int32]int32{443: 10443, 80: 10080}, o)
 
@@ -39,7 +39,7 @@ func TestDesiredService(t *testing.T) {
 	if svc.Labels[domain.GroupLabel] != "default" || svc.Labels[ManagedByLabel] != ManagedByValue || len(svc.Labels) != 2 {
 		t.Errorf("labels = %v", svc.Labels)
 	}
-	if got := svc.Annotations[GatewaysAnnotation]; got != "apps/public,apps/public-too" {
+	if got := svc.Annotations[MembersAnnotation]; got != "apps/public,apps/public-too" {
 		t.Errorf("members annotation = %q", got)
 	}
 	if svc.Spec.Type != corev1.ServiceTypeLoadBalancer || svc.Spec.ExternalTrafficPolicy != corev1.ServiceExternalTrafficPolicyLocal {
@@ -68,7 +68,7 @@ func TestDesiredService(t *testing.T) {
 // bound record and any other foreign annotation.
 func TestMergeServiceKeepsForeignFields(t *testing.T) {
 	m := twoGroups()
-	desired := DesiredService(m.Groups[0], map[int32]int32{80: 10080}, testProxyOptions)
+	desired := DesiredService(m.Groups[0], map[int32]int32{80: 10080}, testOptions)
 
 	live := desired.DeepCopy()
 	live.ResourceVersion = "7"
@@ -85,7 +85,7 @@ func TestMergeServiceKeepsForeignFields(t *testing.T) {
 	live.Labels["stray"] = "x"
 	live.Spec.Ports[0].TargetPort = intstr.FromInt32(10081)
 	live.Spec.ExternalTrafficPolicy = corev1.ServiceExternalTrafficPolicyCluster
-	live.Annotations[GatewaysAnnotation] = "apps/old"
+	live.Annotations[MembersAnnotation] = "apps/old"
 	merged, changed := MergeService(live, desired)
 	if !changed {
 		t.Fatal("a drifted Service reported no change")
@@ -93,7 +93,7 @@ func TestMergeServiceKeepsForeignFields(t *testing.T) {
 	if merged.Annotations[domain.BoundAnnotation] != "192.0.2.1/TCP/80" || merged.Annotations["example.com/note"] != "kept" {
 		t.Errorf("foreign annotations lost: %v", merged.Annotations)
 	}
-	if merged.Annotations[GatewaysAnnotation] != desired.Annotations[GatewaysAnnotation] || merged.Labels["stray"] != "" {
+	if merged.Annotations[MembersAnnotation] != desired.Annotations[MembersAnnotation] || merged.Labels["stray"] != "" {
 		t.Errorf("owned fields not restored: %v %v", merged.Annotations, merged.Labels)
 	}
 	if merged.Spec.Ports[0].TargetPort.IntVal != 10080 || merged.Spec.ExternalTrafficPolicy != corev1.ServiceExternalTrafficPolicyLocal {

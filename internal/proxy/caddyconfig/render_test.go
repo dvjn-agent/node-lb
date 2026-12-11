@@ -142,8 +142,8 @@ func scenario(t *testing.T, s gatewayapi.Snapshot) (proxy.Plan, proxy.PortMap) {
 	t.Helper()
 	s.GatewayClasses = []gatewayv1.GatewayClass{class()}
 	m := gatewayapi.Resolve(s, options)
-	ports, _ := gatewayapi.AllocatePorts(m, nil, proxyOptions)
 	plan := m.Plan()
+	ports, _ := proxy.AllocatePorts(plan, nil, proxyOptions)
 	for _, group := range plan.Groups {
 		for _, server := range group.Servers {
 			for _, host := range server.Hosts {

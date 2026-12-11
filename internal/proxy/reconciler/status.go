@@ -31,9 +31,10 @@ func (r *StatusReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.
 		return ctrl.Result{}, err
 	}
 	model := gatewayapi.Resolve(snapshot, r.Options)
-	ports, exhausted := gatewayapi.AllocatePorts(model, snapshot.Services, r.Proxy)
+	plan := model.Plan()
+	ports, exhausted := proxy.AllocatePorts(plan, snapshot.Services, r.Proxy)
 
-	if err := r.syncServices(ctx, model, snapshot, ports); err != nil {
+	if err := r.syncServices(ctx, plan, snapshot, ports); err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -48,7 +49,7 @@ func (r *StatusReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.
 	}
 	for _, g := range model.Gateways {
 		updated := g.Gateway.DeepCopy()
-		want := gatewayapi.GatewayStatus(g, gatewayapi.GroupService(snapshot.Services, g.Group, r.Proxy), exhausted[g.Group])
+		want := gatewayapi.GatewayStatus(g, proxy.GroupService(snapshot.Services, g.Group, r.Proxy), exhausted[g.Group])
 		if gatewayapi.ApplyGatewayStatus(updated, want, now) {
 			if err := r.Client.Status().Update(ctx, updated); err != nil {
 				return ctrl.Result{}, fmt.Errorf("updating status of Gateway %s: %w", g.Key, err)
@@ -68,17 +69,17 @@ func (r *StatusReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.
 
 // syncServices creates and updates one Service per group and deletes the
 // managed Services of groups that no longer need one.
-func (r *StatusReconciler) syncServices(ctx context.Context, model gatewayapi.Model, snapshot gatewayapi.Snapshot, ports proxy.PortMap) error {
+func (r *StatusReconciler) syncServices(ctx context.Context, plan proxy.Plan, snapshot gatewayapi.Snapshot, ports proxy.PortMap) error {
 	logger := log.FromContext(ctx)
 	wanted := map[string]bool{}
 	var mismatched []string
-	for _, group := range model.Groups {
-		desired := gatewayapi.DesiredService(group, ports[group.Name], r.Proxy)
+	for _, group := range plan.Groups {
+		desired := proxy.DesiredService(group, ports[group.Name], r.Proxy)
 		if desired == nil {
 			continue
 		}
 		wanted[desired.Name] = true
-		live := gatewayapi.GroupService(snapshot.Services, group.Name, r.Proxy)
+		live := proxy.GroupService(snapshot.Services, group.Name, r.Proxy)
 		if live == nil {
 			if err := r.Client.Create(ctx, desired); err != nil {
 				return fmt.Errorf("creating Service %s/%s: %w", desired.Namespace, desired.Name, err)
@@ -89,7 +90,7 @@ func (r *StatusReconciler) syncServices(ctx context.Context, model gatewayapi.Mo
 		if !equality.Semantic.DeepEqual(live.Spec.LoadBalancerClass, desired.Spec.LoadBalancerClass) {
 			mismatched = append(mismatched, live.Name)
 		}
-		if merged, changed := gatewayapi.MergeService(live, desired); changed {
+		if merged, changed := proxy.MergeService(live, desired); changed {
 			if err := r.Client.Update(ctx, merged); err != nil {
 				return fmt.Errorf("updating Service %s/%s: %w", merged.Namespace, merged.Name, err)
 			}
@@ -105,7 +106,7 @@ func (r *StatusReconciler) syncServices(ctx context.Context, model gatewayapi.Mo
 
 	for i := range snapshot.Services {
 		service := &snapshot.Services[i]
-		if service.Namespace != r.Proxy.Namespace || service.Labels[gatewayapi.ManagedByLabel] != gatewayapi.ManagedByValue ||
+		if service.Namespace != r.Proxy.Namespace || service.Labels[proxy.ManagedByLabel] != proxy.ManagedByValue ||
 			wanted[service.Name] || service.DeletionTimestamp != nil {
 			continue
 		}

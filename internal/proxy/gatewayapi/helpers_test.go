@@ -15,6 +15,7 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -120,6 +121,17 @@ func slice(namespace, serviceName, sliceName, portName string, port int32, addre
 		s.Endpoints = append(s.Endpoints, discoveryv1.Endpoint{Addresses: []string{address}})
 	}
 	return s
+}
+
+func groupService(group string, ports map[int32]int32) corev1.Service {
+	svc := corev1.Service{ObjectMeta: metav1.ObjectMeta{
+		Namespace: testProxyOptions.Namespace, Name: proxy.ServiceName(group),
+		Labels: map[string]string{proxy.ManagedByLabel: proxy.ManagedByValue},
+	}}
+	for port, target := range ports {
+		svc.Spec.Ports = append(svc.Spec.Ports, corev1.ServicePort{Port: port, Protocol: corev1.ProtocolTCP, TargetPort: intstr.FromInt32(target)})
+	}
+	return svc
 }
 
 func tlsSecret(t *testing.T, namespace, name string, hosts ...string) corev1.Secret {
