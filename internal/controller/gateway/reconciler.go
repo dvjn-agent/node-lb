@@ -91,7 +91,11 @@ func (r *Reconciler) ensureClass(ctx context.Context, snapshot gatewayapi.Snapsh
 		ObjectMeta: metav1.ObjectMeta{Name: r.ClassName},
 		Spec:       gatewayv1.GatewayClassSpec{ControllerName: r.Options.ControllerName},
 	}
-	if err := r.Client.Create(ctx, class); err != nil && !apierrors.IsAlreadyExists(err) {
+	err := r.Client.Create(ctx, class)
+	if apierrors.IsAlreadyExists(err) {
+		return true, nil
+	}
+	if err != nil {
 		return false, fmt.Errorf("creating GatewayClass %s: %w", r.ClassName, err)
 	}
 	log.FromContext(ctx).Info("created GatewayClass", "gatewayClass", r.ClassName, "controllerName", r.Options.ControllerName)
@@ -150,5 +154,5 @@ func (r *Reconciler) syncServices(ctx context.Context, plan proxy.Plan, snapshot
 }
 
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return cluster.Watch(ctrl.NewControllerManagedBy(mgr).Named("gateway-api")).Complete(r)
+	return cluster.Watch(ctrl.NewControllerManagedBy(mgr).Named("gateway-api"), "gateway-api").Complete(r)
 }

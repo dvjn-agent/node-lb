@@ -49,6 +49,6 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return cluster.Watch(ctrl.NewControllerManagedBy(mgr).
 		Named("proxy-serve").
-		WithOptions(controller.Options{NeedLeaderElection: ptr.To(false)})).
+		WithOptions(controller.Options{NeedLeaderElection: ptr.To(false)}), "proxy-serve").
 		Complete(r)
 }

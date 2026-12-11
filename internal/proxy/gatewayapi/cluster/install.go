@@ -32,6 +32,9 @@ func Installed(d discovery.DiscoveryInterface) (bool, error) {
 	return true, nil
 }
 
+// RecheckInterval is how often a component without the CRDs checks again.
+const RecheckInterval = 30 * time.Second
+
 // Watcher polls Installed until it reports true, then calls OnInstalled and
 // returns. Every replica runs it, leader or not.
 type Watcher struct {

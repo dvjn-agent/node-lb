@@ -2,56 +2,22 @@ package main
 
 import (
 	"errors"
-	"net/http"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/meta"
-	"k8s.io/client-go/rest"
-	"k8s.io/utils/ptr"
-	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/manager"
-	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	"github.com/dvjn/node-lb/internal/managertest"
 )
 
-type capturingManager struct {
-	manager.Manager
-	runnables []manager.Runnable
-}
-
-func (m *capturingManager) Add(r manager.Runnable) error {
-	m.runnables = append(m.runnables, r)
-	return nil
-}
-
-func capture(t *testing.T, c config, layer7 bool) (*capturingManager, error) {
+func capture(t *testing.T, c config, layer7 bool) (*managertest.Manager, error) {
 	t.Helper()
 	options, err := managerOptions(c, layer7)
 	if err != nil {
 		t.Fatal(err)
 	}
-	options.Metrics = metricsserver.Options{BindAddress: "0"}
-	options.HealthProbeBindAddress = "0"
-	options.Controller.SkipNameValidation = ptr.To(true)
-	options.MapperProvider = func(*rest.Config, *http.Client) (meta.RESTMapper, error) {
-		mapper := meta.NewDefaultRESTMapper(nil)
-		for gvk := range options.Scheme.AllKnownTypes() {
-			mapper.Add(gvk, meta.RESTScopeNamespace)
-		}
-		return mapper, nil
-	}
-	base, err := ctrl.NewManager(&rest.Config{Host: "https://127.0.0.1:1"}, options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := &capturingManager{Manager: base}
+	m := managertest.New(t, options)
 	return m, setup(m, c, layer7, func() (bool, error) { return false, nil }, func() {})
-}
-
-func needsLeader(r manager.Runnable) bool {
-	runnable, ok := r.(manager.LeaderElectionRunnable)
-	return !ok || runnable.NeedLeaderElection()
 }
 
 var gatewayKind = gatewayv1.SchemeGroupVersion.WithKind("Gateway")
@@ -97,8 +63,8 @@ func TestLayer4AloneIsUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.runnables) != 1 || !needsLeader(m.runnables[0]) {
-		t.Errorf("setup added %d runnables, want only the leader-elected service reconciler", len(m.runnables))
+	if len(m.Runnables) != 1 || !managertest.NeedsLeader(m.Runnables[0]) {
+		t.Errorf("setup added %d runnables, want only the leader-elected service reconciler", len(m.Runnables))
 	}
 }
 
@@ -107,8 +73,8 @@ func TestLayer4WaitsForTheCRDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.runnables) != 2 || needsLeader(m.runnables[1]) {
-		t.Errorf("setup added %d runnables, want the service reconciler and a watcher that runs on every replica", len(m.runnables))
+	if len(m.Runnables) != 2 || managertest.NeedsLeader(m.Runnables[1]) {
+		t.Errorf("setup added %d runnables, want the service reconciler and a watcher that runs on every replica", len(m.Runnables))
 	}
 }
 
@@ -135,11 +101,11 @@ func TestLayer7WritesOnlyAsLeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.runnables) != 3 {
-		t.Fatalf("setup added %d runnables, want the service and Gateway API reconcilers and the lease retirer", len(m.runnables))
+	if len(m.Runnables) != 3 {
+		t.Fatalf("setup added %d runnables, want the service and Gateway API reconcilers and the lease retirer", len(m.Runnables))
 	}
-	for i, r := range m.runnables {
-		if !needsLeader(r) {
+	for i, r := range m.Runnables {
+		if !managertest.NeedsLeader(r) {
 			t.Errorf("runnable %d (%T) runs without leadership; every controller pod would write", i, r)
 		}
 	}
@@ -148,5 +114,17 @@ func TestLayer7WritesOnlyAsLeader(t *testing.T) {
 func TestLayer7NeedsTheNamespace(t *testing.T) {
 	if _, err := capture(t, config{gatewayAPI: gatewayAPIAuto}, true); err == nil {
 		t.Error("setup guessed a namespace for the group Services")
+	}
+}
+
+func TestControllerReleasesItsLease(t *testing.T) {
+	for _, layer7 := range []bool{false, true} {
+		options, err := managerOptions(config{namespace: "node-lb-system"}, layer7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !options.LeaderElection || !options.LeaderElectionReleaseOnCancel {
+			t.Errorf("layer7=%v: a restarted controller would wait out its own lease", layer7)
+		}
 	}
 }

@@ -15,7 +15,7 @@ import (
 )
 
 // What 0.2.0's proxy leader election left behind in the controller's
-// namespace. Remove RetireLease in 0.4.0.
+// namespace. Remove RetireProxyLeader in 0.4.0.
 const (
 	retiredLease = "proxy.node-lb.dvjn.dev"
 	retiredRBAC  = "node-lb-proxy"
@@ -26,10 +26,10 @@ const (
 	retryAfter  = 10 * time.Second
 )
 
-// RetireLease deletes 0.2.0's proxy lease and its Role and RoleBinding once
-// no 0.2.0 proxy can hold the lease any more, then returns. It runs on the
-// leader only.
-type RetireLease struct {
+// RetireProxyLeader removes what 0.2.0's proxy leader election left, its
+// lease and its Role and RoleBinding, once no 0.2.0 proxy can hold the lease
+// any more, then returns. It runs on the leader only.
+type RetireProxyLeader struct {
 	Client client.Client
 	// Reader reads the lease without an informer.
 	Reader    client.Reader
@@ -39,8 +39,8 @@ type RetireLease struct {
 	sleep func(context.Context, time.Duration) error
 }
 
-func (r *RetireLease) Start(ctx context.Context) error {
-	logger := log.FromContext(ctx).WithName("retire-lease")
+func (r *RetireProxyLeader) Start(ctx context.Context) error {
+	logger := log.FromContext(ctx).WithName("retire-proxy-leader")
 	now, sleep := r.now, r.sleep
 	if now == nil {
 		now = time.Now
@@ -71,7 +71,7 @@ func (r *RetireLease) Start(ctx context.Context) error {
 
 // retire deletes what it can at now and returns how long to wait before the
 // next attempt, or zero when nothing is left.
-func (r *RetireLease) retire(ctx context.Context, now time.Time) (time.Duration, error) {
+func (r *RetireProxyLeader) retire(ctx context.Context, now time.Time) (time.Duration, error) {
 	var lease coordinationv1.Lease
 	err := r.Reader.Get(ctx, types.NamespacedName{Namespace: r.Namespace, Name: retiredLease}, &lease)
 	if apierrors.IsNotFound(err) {
@@ -99,7 +99,7 @@ func (r *RetireLease) retire(ctx context.Context, now time.Time) (time.Duration,
 
 // deleteRBAC removes the RoleBinding before the Role, so a straggler loses
 // its rights at once.
-func (r *RetireLease) deleteRBAC(ctx context.Context) error {
+func (r *RetireProxyLeader) deleteRBAC(ctx context.Context) error {
 	meta := metav1.ObjectMeta{Namespace: r.Namespace, Name: retiredRBAC}
 	for _, object := range []struct {
 		kind string

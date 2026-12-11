@@ -95,8 +95,8 @@ func retiredObjects(l *coordinationv1.Lease) []client.Object {
 	return objs
 }
 
-func newRetirer(c client.Client) *RetireLease {
-	return &RetireLease{Client: c, Reader: c, Namespace: "node-lb-system"}
+func newRetirer(c client.Client) *RetireProxyLeader {
+	return &RetireProxyLeader{Client: c, Reader: c, Namespace: "node-lb-system"}
 }
 
 func exists(t *testing.T, c client.Client, obj client.Object, namespace, name string) bool {

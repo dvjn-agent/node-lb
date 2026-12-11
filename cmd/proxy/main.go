@@ -29,8 +29,6 @@ import (
 	"github.com/dvjn/node-lb/internal/proxy/serve"
 )
 
-const recheckInterval = 30 * time.Second
-
 func main() {
 	controllerName := flag.String("controller-name", string(gatewayapi.DefaultControllerName), "serve GatewayClasses whose spec.controllerName matches this value; set the same value on the controller")
 	loadBalancerClass := flag.String("loadbalancer-class", "", "deprecated and ignored: the controller's -loadbalancer-class sets the group Services' class")
@@ -123,7 +121,7 @@ func idle(ctx context.Context, manager ctrl.Manager, installed func() (bool, err
 		logger.Error(err, "unable to set up ready check")
 		os.Exit(1)
 	}
-	if err := manager.Add(&cluster.Watcher{Installed: installed, Interval: recheckInterval, OnInstalled: func() {
+	if err := manager.Add(&cluster.Watcher{Installed: installed, Interval: cluster.RecheckInterval, OnInstalled: func() {
 		logger.Info("the Gateway API CRDs are installed; restarting to serve")
 		restart()
 	}}); err != nil {

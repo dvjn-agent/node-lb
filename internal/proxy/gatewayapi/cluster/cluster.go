@@ -62,11 +62,11 @@ func Read(ctx context.Context, c client.Reader) (gatewayapi.Snapshot, error) {
 	}, nil
 }
 
-// Watch maps every event on the snapshot's kinds to one key: each reconcile
-// recomputes the complete state.
-func Watch(b *builder.Builder) *builder.Builder {
+// Watch maps every event on the snapshot's kinds to the one key: each
+// reconcile recomputes the complete state.
+func Watch(b *builder.Builder, key string) *builder.Builder {
 	enqueue := handler.EnqueueRequestsFromMapFunc(func(context.Context, client.Object) []reconcile.Request {
-		return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: "proxy"}}}
+		return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: key}}}
 	})
 	for _, object := range []client.Object{
 		&gatewayv1.GatewayClass{}, &gatewayv1.Gateway{}, &gatewayv1.HTTPRoute{},

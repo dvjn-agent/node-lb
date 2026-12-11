@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -33,8 +32,6 @@ import (
 const (
 	gatewayAPIAuto = "auto"
 	gatewayAPIOff  = "false"
-
-	recheckInterval = 30 * time.Second
 )
 
 type config struct {
@@ -155,8 +152,11 @@ func managerOptions(c config, layer7 bool) (ctrl.Options, error) {
 		LeaderElection:          true,
 		LeaderElectionID:        "node-lb.dvjn.dev",
 		LeaderElectionNamespace: leaseNamespace,
-		HealthProbeBindAddress:  ":8081",
-		Metrics:                 metricsserver.Options{BindAddress: ":8080"},
+		// main exits as soon as the manager stops, so a successor, such as
+		// the restart into layer 7, need not wait out the lease.
+		LeaderElectionReleaseOnCancel: true,
+		HealthProbeBindAddress:        ":8081",
+		Metrics:                       metricsserver.Options{BindAddress: ":8080"},
 	}, nil
 }
 
@@ -180,7 +180,7 @@ func setup(mgr ctrl.Manager, c config, layer7 bool, installed func() (bool, erro
 		}
 		logger.Info("layer 7 is off: the Gateway API CRDs are not installed; restarting once they are",
 			"group", gatewayv1.GroupVersion.String(), "kinds", strings.Join(cluster.RequiredKinds, ","))
-		return mgr.Add(&cluster.Watcher{Installed: installed, Interval: recheckInterval, OnInstalled: func() {
+		return mgr.Add(&cluster.Watcher{Installed: installed, Interval: cluster.RecheckInterval, OnInstalled: func() {
 			logger.Info("the Gateway API CRDs are installed; restarting to turn layer 7 on")
 			restart()
 		}})
@@ -200,5 +200,5 @@ func setup(mgr ctrl.Manager, c config, layer7 bool, installed func() (bool, erro
 		return fmt.Errorf("setting up the Gateway API reconciler: %w", err)
 	}
 	logger.Info("layer 7 is on", "controllerName", c.controllerName, "namespace", c.namespace)
-	return mgr.Add(&gateway.RetireLease{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Namespace: c.namespace})
+	return mgr.Add(&gateway.RetireProxyLeader{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Namespace: c.namespace})
 }
