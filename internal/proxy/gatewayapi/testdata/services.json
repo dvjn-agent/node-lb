@@ -1,0 +1,224 @@
+{
+  "Fresh": {
+    "default": {
+      "443": 10544,
+      "80": 17443,
+      "8080": 17795,
+      "8443": 19590
+    },
+    "internal": {
+      "443": 15818,
+      "80": 10973
+    }
+  },
+  "FreshExhausted": {},
+  "Desired": [
+    {
+      "metadata": {
+        "name": "proxy-default-37a8eec1",
+        "namespace": "node-lb-system",
+        "labels": {
+          "app.kubernetes.io/managed-by": "node-lb-proxy",
+          "node-lb.dvjn.dev/group": "default"
+        },
+        "annotations": {
+          "node-lb.dvjn.dev/gateways": "infra/public,infra/public-too"
+        }
+      },
+      "spec": {
+        "ports": [
+          {
+            "name": "tcp-80",
+            "protocol": "TCP",
+            "port": 80,
+            "targetPort": 17443
+          },
+          {
+            "name": "tcp-443",
+            "protocol": "TCP",
+            "port": 443,
+            "targetPort": 10544
+          },
+          {
+            "name": "tcp-8080",
+            "protocol": "TCP",
+            "port": 8080,
+            "targetPort": 17795
+          },
+          {
+            "name": "tcp-8443",
+            "protocol": "TCP",
+            "port": 8443,
+            "targetPort": 19590
+          }
+        ],
+        "selector": {
+          "app.kubernetes.io/name": "node-lb-proxy"
+        },
+        "type": "LoadBalancer",
+        "externalTrafficPolicy": "Local",
+        "allocateLoadBalancerNodePorts": false,
+        "loadBalancerClass": "node-lb.dvjn.dev/lb"
+      },
+      "status": {
+        "loadBalancer": {}
+      }
+    },
+    {
+      "metadata": {
+        "name": "proxy-internal-3bed2cb3",
+        "namespace": "node-lb-system",
+        "labels": {
+          "app.kubernetes.io/managed-by": "node-lb-proxy",
+          "node-lb.dvjn.dev/group": "internal"
+        },
+        "annotations": {
+          "node-lb.dvjn.dev/gateways": "infra/internal"
+        }
+      },
+      "spec": {
+        "ports": [
+          {
+            "name": "tcp-80",
+            "protocol": "TCP",
+            "port": 80,
+            "targetPort": 10973
+          },
+          {
+            "name": "tcp-443",
+            "protocol": "TCP",
+            "port": 443,
+            "targetPort": 15818
+          }
+        ],
+        "selector": {
+          "app.kubernetes.io/name": "node-lb-proxy"
+        },
+        "type": "LoadBalancer",
+        "externalTrafficPolicy": "Local",
+        "allocateLoadBalancerNodePorts": false,
+        "loadBalancerClass": "node-lb.dvjn.dev/lb"
+      },
+      "status": {
+        "loadBalancer": {}
+      }
+    }
+  ],
+  "Kept": {
+    "default": {
+      "443": 10544,
+      "80": 12345,
+      "8080": 17795,
+      "8443": 19590
+    },
+    "internal": {
+      "443": 15818,
+      "80": 10973
+    }
+  },
+  "KeptExhausted": {},
+  "Merged": [
+    {
+      "metadata": {
+        "name": "proxy-default-37a8eec1",
+        "namespace": "node-lb-system",
+        "resourceVersion": "7",
+        "labels": {
+          "app.kubernetes.io/managed-by": "node-lb-proxy",
+          "node-lb.dvjn.dev/group": "default"
+        },
+        "annotations": {
+          "node-lb.dvjn.dev/bound": "192.0.2.1/TCP/80",
+          "node-lb.dvjn.dev/gateways": "infra/public,infra/public-too"
+        }
+      },
+      "spec": {
+        "ports": [
+          {
+            "name": "tcp-80",
+            "protocol": "TCP",
+            "port": 80,
+            "targetPort": 12345,
+            "nodePort": 30080
+          },
+          {
+            "name": "tcp-443",
+            "protocol": "TCP",
+            "port": 443,
+            "targetPort": 10544
+          },
+          {
+            "name": "tcp-8080",
+            "protocol": "TCP",
+            "port": 8080,
+            "targetPort": 17795
+          },
+          {
+            "name": "tcp-8443",
+            "protocol": "TCP",
+            "port": 8443,
+            "targetPort": 19590
+          }
+        ],
+        "selector": {
+          "app.kubernetes.io/name": "node-lb-proxy"
+        },
+        "clusterIP": "10.96.0.20",
+        "type": "LoadBalancer",
+        "externalTrafficPolicy": "Local",
+        "allocateLoadBalancerNodePorts": false
+      },
+      "status": {
+        "loadBalancer": {
+          "ingress": [
+            {
+              "ip": "192.0.2.1"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "metadata": {
+        "name": "proxy-internal-3bed2cb3",
+        "namespace": "node-lb-system",
+        "labels": {
+          "app.kubernetes.io/managed-by": "node-lb-proxy",
+          "node-lb.dvjn.dev/group": "internal"
+        },
+        "annotations": {
+          "node-lb.dvjn.dev/gateways": "infra/internal"
+        }
+      },
+      "spec": {
+        "ports": [
+          {
+            "name": "tcp-80",
+            "protocol": "TCP",
+            "port": 80,
+            "targetPort": 10973
+          },
+          {
+            "name": "tcp-443",
+            "protocol": "TCP",
+            "port": 443,
+            "targetPort": 15818
+          }
+        ],
+        "selector": {
+          "app.kubernetes.io/name": "node-lb-proxy"
+        },
+        "type": "LoadBalancer",
+        "externalTrafficPolicy": "Local",
+        "allocateLoadBalancerNodePorts": false
+      },
+      "status": {
+        "loadBalancer": {}
+      }
+    }
+  ],
+  "Changed": [
+    true,
+    true
+  ]
+}

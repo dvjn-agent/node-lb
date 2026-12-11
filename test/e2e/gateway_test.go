@@ -12,6 +12,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -387,5 +388,23 @@ func TestGatewayStatusAddresses(t *testing.T) {
 		`jsonpath={.items[0].spec.externalTrafficPolicy} {.items[0].metadata.annotations['node-lb\.dvjn\.dev/bound']}`)
 	if fields := strings.Fields(out); len(fields) != 2 || fields[0] != "Local" || !strings.HasPrefix(fields[1], e.internalIP+"/TCP/80") {
 		t.Errorf("group Service = %q, want Local policy and node-lb's bound annotation for %s", out, e.internalIP)
+	}
+
+	raw := kubectl(t, "-n", gatewayNamespace, "get", "services", service, "--show-managed-fields", "-o", "jsonpath={.items[0].metadata.managedFields}")
+	var managed []struct {
+		Manager  string          `json:"manager"`
+		FieldsV1 json.RawMessage `json:"fieldsV1"`
+	}
+	if err := json.Unmarshal([]byte(raw), &managed); err != nil {
+		t.Fatal(err)
+	}
+	var writers []string
+	for _, entry := range managed {
+		if strings.Contains(string(entry.FieldsV1), `"f:node-lb.dvjn.dev/gateways"`) {
+			writers = append(writers, entry.Manager)
+		}
+	}
+	if len(writers) != 1 || writers[0] != "controller" {
+		t.Errorf("the group Service's members annotation was written by %v, want only the controller", writers)
 	}
 }

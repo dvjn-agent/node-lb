@@ -1,0 +1,170 @@
+package caddyconfig
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/dvjn/node-lb/internal/proxy"
+)
+
+// GracePeriod is how long Caddy lets requests finish when it stops or
+// reloads.
+const GracePeriod = 10 * time.Second
+
+// Render builds the Caddy config for the served servers of every group.
+// Each (group, listener port) pair becomes one Caddy server on its internal
+// port, so routes and certificates never cross groups.
+func Render(plan proxy.Plan, ports proxy.PortMap, dataDir string) ([]byte, error) {
+	cfg := config{
+		Admin:   admin{Disabled: true, Config: adminConfig{Persist: false}},
+		Storage: storage{Module: "file_system", Root: dataDir},
+		Apps: apps{
+			HTTP: httpApp{GracePeriod: GracePeriod.String(), Servers: map[string]*server{}},
+			TLS:  tlsApp{DisableOCSPStapling: true, DisableStorageCheck: true, DisableStorageClean: true},
+		},
+	}
+
+	var pems []pemCertificate
+	listening := map[int32]string{}
+	for _, group := range plan.Groups {
+		for _, planned := range group.Servers {
+			internal, published := ports[group.Name][planned.Port]
+			if !published || len(planned.Hosts) == 0 {
+				continue
+			}
+			name := fmt.Sprintf("%s:%d", group.Name, planned.Port)
+			if other, taken := listening[internal]; taken {
+				return nil, fmt.Errorf("internal port %d is assigned to both %s and %s", internal, other, name)
+			}
+			listening[internal] = name
+			srv, err := renderServer(planned, internal)
+			if err != nil {
+				return nil, fmt.Errorf("server %s: %w", name, err)
+			}
+			cfg.Apps.HTTP.Servers[name] = srv
+			for _, host := range planned.Hosts {
+				if host.Certificate != nil {
+					pems = append(pems, pemCertificate{
+						Certificate: string(host.Certificate.Cert),
+						Key:         string(host.Certificate.Key),
+						Tags:        []string{host.Certificate.Tag},
+					})
+				}
+			}
+		}
+	}
+	if len(pems) > 0 {
+		slices.SortFunc(pems, func(a, b pemCertificate) int { return cmp.Compare(a.Tags[0], b.Tags[0]) })
+		cfg.Apps.TLS.Certificates = &certificates{LoadPEM: pems}
+	}
+	return json.Marshal(cfg)
+}
+
+func renderServer(planned proxy.Server, internal int32) (*server, error) {
+	srv := &server{
+		Listen:         []string{fmt.Sprintf(":%d", internal)},
+		Protocols:      []string{"h1"},
+		AutomaticHTTPS: autoHTTPS{Disable: true},
+	}
+	switch planned.Protocol {
+	case proxy.HTTP:
+	case proxy.HTTPS:
+		srv.Protocols = []string{"h1", "h2"}
+		srv.StrictSNIHost = true
+		var tags []string
+		for _, host := range planned.Hosts {
+			if host.Certificate == nil {
+				return nil, fmt.Errorf("HTTPS host %q has no certificate", host.Hostname)
+			}
+			tags = append(tags, host.Certificate.Tag)
+		}
+		srv.TLSConnectionPolicies = []tlsPolicy{{CertificateSelection: certificateSelection{AnyTag: tags}}}
+	default:
+		return nil, fmt.Errorf("protocol %q is not supported", planned.Protocol)
+	}
+	for _, host := range planned.Hosts {
+		group := route{
+			Handle:   []handler{{Handler: "subroute", Routes: append(hostRoutes(host, planned), notFound())}},
+			Terminal: true,
+		}
+		if host.Hostname != "" {
+			group.Match = []matcher{hostMatcher(host.Hostname)}
+		}
+		srv.Routes = append(srv.Routes, group)
+	}
+	srv.Routes = append(srv.Routes, notFound())
+	return srv, nil
+}
+
+func hostRoutes(host proxy.Host, planned proxy.Server) []route {
+	var routes []route
+	for _, r := range host.Routes {
+		rendered := route{Handle: []handler{actionHandler(r.Action, planned)}, Terminal: true}
+		if m, ok := routeMatcher(r); ok {
+			rendered.Match = []matcher{m}
+		}
+		routes = append(routes, rendered)
+	}
+	return routes
+}
+
+func hostMatcher(host string) matcher {
+	if suffix, wildcard := strings.CutPrefix(host, "*"); wildcard {
+		pattern := `(?i)^[^.:]+(\.[^.:]+)*` + regexp.QuoteMeta(suffix) + `(:\d+)?$`
+		return matcher{HeaderRegexp: map[string]regexpMatcher{"Host": {Pattern: pattern}}}
+	}
+	return matcher{Host: []string{host}}
+}
+
+func routeMatcher(r proxy.Route) (matcher, bool) {
+	var m matcher
+	if r.Hostname != "" {
+		m = hostMatcher(r.Hostname)
+	}
+	path := r.Match.Path
+	switch path.Type {
+	case proxy.PathExact:
+		m.PathRegexp = &regexpMatcher{Pattern: "^" + regexp.QuoteMeta(path.Value) + "$"}
+	case proxy.PathPrefix:
+		if prefix := strings.TrimSuffix(path.Value, "/"); prefix != "" {
+			m.PathRegexp = &regexpMatcher{Pattern: "^" + regexp.QuoteMeta(prefix) + "(/.*)?$"}
+		}
+	}
+	return m, m.Host != nil || m.HeaderRegexp != nil || m.PathRegexp != nil
+}
+
+func actionHandler(action proxy.Action, planned proxy.Server) handler {
+	switch {
+	case action.Redirect != nil:
+		return handler{Handler: "static_response", StatusCode: action.Redirect.StatusCode,
+			Headers: map[string][]string{"Location": {redirectLocation(*action.Redirect, planned.Protocol, planned.Port)}}}
+	case action.Proxy == nil:
+		return handler{Handler: "static_response", StatusCode: action.Respond}
+	}
+	h := handler{
+		Handler:       "reverse_proxy",
+		LoadBalancing: &loadBalancing{SelectionPolicy: selectionPolicy{Policy: "round_robin"}, Retries: 2},
+		HealthChecks:  &healthChecks{Passive: passiveHealthChecks{FailDuration: "10s", MaxFails: 1}},
+		Transport:     &transport{Protocol: "http", KeepAlive: keepAlive{IdleTimeout: "5s"}},
+	}
+	for _, u := range action.Proxy.Endpoints {
+		h.Upstreams = append(h.Upstreams, upstream{Dial: u.Addr.String()})
+		if action.Proxy.Weighted {
+			h.LoadBalancing.SelectionPolicy.Weights = append(h.LoadBalancing.SelectionPolicy.Weights, u.Weight)
+		}
+	}
+	if action.Proxy.Weighted {
+		h.LoadBalancing.SelectionPolicy.Policy = "weighted_round_robin"
+	}
+	return h
+}
+
+func notFound() route {
+	return route{Handle: []handler{{Handler: "static_response", StatusCode: http.StatusNotFound}}}
+}

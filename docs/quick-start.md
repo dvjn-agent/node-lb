@@ -12,6 +12,9 @@ You need:
     kubectl -n node-lb-system rollout status deployment/node-lb-controller
     kubectl -n node-lb-system rollout status daemonset/node-lb-agent
 
+The manifest also deploys the proxy for the [Gateway API](gateway.md). Its pods
+serve nothing until the Gateway API CRDs are installed.
+
 If another controller manages classless LoadBalancer Services, first configure a
 [LoadBalancer class](configuration.md#loadbalancer-class).
 

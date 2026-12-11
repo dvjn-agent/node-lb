@@ -24,11 +24,17 @@ Inspect rules on a node that holds an address:
 
 Test traffic from another host. Node-local traffic bypasses the prerouting rules.
 
-Check the proxy, if deployed, and its group Services:
+With the Gateway API CRDs installed, check the proxy and its group Services:
 
     kubectl -n node-lb-system rollout status daemonset/node-lb-proxy
     kubectl -n node-lb-system get services -l app.kubernetes.io/managed-by=node-lb-proxy
     kubectl get gateways -A
+
+After an upgrade from 0.2.0, the 0.2.0 proxy's Lease, Role and RoleBinding are
+gone once its last pod is. This returns nothing:
+
+    kubectl -n node-lb-system get lease/proxy.node-lb.dvjn.dev \
+      role/node-lb-proxy rolebinding/node-lb-proxy --ignore-not-found
 
 ## Events
 
@@ -48,11 +54,12 @@ Check the proxy, if deployed, and its group Services:
 Do not delete the manifest first. Cleanup happens through reconciliation, and
 shutdown does not flush rules or Service status.
 
-1. If the proxy is deployed, delete every Gateway of the `node-lb` class,
-   wait until no group Service remains, then delete `deploy/proxy.yaml`.
+1. Delete every Gateway of the `node-lb` class and wait until no group Service
+   remains.
 2. Remove every `node-lb.dvjn.dev/group.*` node annotation.
 3. Wait until no managed Service and no `node-lb-*` table remains.
-4. Delete the manifest.
+4. Delete the manifest, then the GatewayClass `node-lb` the controller
+   created.
 
 List group annotations:
 
@@ -76,6 +83,7 @@ every node:
 Then remove the deployed resources:
 
     kubectl delete -f deploy/node-lb.yaml
+    kubectl delete gatewayclass node-lb --ignore-not-found
 
 ## Deployment boundary
 

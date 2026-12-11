@@ -1,0 +1,1149 @@
+{
+  "Classes": {
+    "node-lb": {
+      "conditions": [
+        {
+          "type": "Accepted",
+          "status": "True",
+          "observedGeneration": 1,
+          "lastTransitionTime": "2026-01-01T01:00:00Z",
+          "reason": "Accepted",
+          "message": ""
+        }
+      ]
+    },
+    "params": {
+      "conditions": [
+        {
+          "type": "Accepted",
+          "status": "False",
+          "observedGeneration": 1,
+          "lastTransitionTime": "2026-01-01T01:00:00Z",
+          "reason": "InvalidParameters",
+          "message": "parametersRef is not supported"
+        }
+      ]
+    }
+  },
+  "Gateways": {
+    "infra/internal": {
+      "addresses": [
+        {
+          "type": "IPAddress",
+          "value": "198.51.100.1"
+        }
+      ],
+      "conditions": [
+        {
+          "type": "Accepted",
+          "status": "True",
+          "observedGeneration": 2,
+          "lastTransitionTime": "2026-01-01T01:00:00Z",
+          "reason": "Accepted",
+          "message": ""
+        },
+        {
+          "type": "Programmed",
+          "status": "True",
+          "observedGeneration": 2,
+          "lastTransitionTime": "2026-01-01T01:00:00Z",
+          "reason": "Programmed",
+          "message": ""
+        }
+      ],
+      "listeners": [
+        {
+          "name": "http",
+          "supportedKinds": [
+            {
+              "group": "gateway.networking.k8s.io",
+              "kind": "HTTPRoute"
+            }
+          ],
+          "attachedRoutes": 1,
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "Programmed",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Programmed",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            },
+            {
+              "type": "Conflicted",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "NoConflicts",
+              "message": ""
+            }
+          ]
+        },
+        {
+          "name": "https",
+          "supportedKinds": [
+            {
+              "group": "gateway.networking.k8s.io",
+              "kind": "HTTPRoute"
+            }
+          ],
+          "attachedRoutes": 1,
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "Programmed",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Programmed",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            },
+            {
+              "type": "Conflicted",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "NoConflicts",
+              "message": ""
+            }
+          ]
+        }
+      ]
+    },
+    "infra/late": {
+      "conditions": [
+        {
+          "type": "Accepted",
+          "status": "True",
+          "observedGeneration": 2,
+          "lastTransitionTime": "2026-01-01T01:00:00Z",
+          "reason": "ListenersNotValid",
+          "message": ""
+        },
+        {
+          "type": "Programmed",
+          "status": "False",
+          "observedGeneration": 2,
+          "lastTransitionTime": "2026-01-01T01:00:00Z",
+          "reason": "Invalid",
+          "message": "no listener of this Gateway is served"
+        }
+      ],
+      "listeners": [
+        {
+          "name": "tls80",
+          "supportedKinds": [
+            {
+              "group": "gateway.networking.k8s.io",
+              "kind": "HTTPRoute"
+            }
+          ],
+          "attachedRoutes": 0,
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "Programmed",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Invalid",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            },
+            {
+              "type": "Conflicted",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ProtocolConflict",
+              "message": "older Gateway infra/public in node-lb group default uses port 80 with protocol HTTP"
+            }
+          ]
+        }
+      ]
+    },
+    "infra/public": {
+      "addresses": [
+        {
+          "type": "IPAddress",
+          "value": "192.0.2.1"
+        }
+      ],
+      "conditions": [
+        {
+          "type": "Accepted",
+          "status": "True",
+          "observedGeneration": 2,
+          "lastTransitionTime": "2026-01-01T01:00:00Z",
+          "reason": "ListenersNotValid",
+          "message": ""
+        },
+        {
+          "type": "Programmed",
+          "status": "True",
+          "observedGeneration": 2,
+          "lastTransitionTime": "2026-01-01T01:00:00Z",
+          "reason": "Programmed",
+          "message": ""
+        }
+      ],
+      "listeners": [
+        {
+          "name": "wild",
+          "supportedKinds": [
+            {
+              "group": "gateway.networking.k8s.io",
+              "kind": "HTTPRoute"
+            }
+          ],
+          "attachedRoutes": 1,
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "Programmed",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Programmed",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            },
+            {
+              "type": "Conflicted",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "NoConflicts",
+              "message": ""
+            }
+          ]
+        },
+        {
+          "name": "secure",
+          "supportedKinds": [
+            {
+              "group": "gateway.networking.k8s.io",
+              "kind": "HTTPRoute"
+            }
+          ],
+          "attachedRoutes": 2,
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "Programmed",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Programmed",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            },
+            {
+              "type": "Conflicted",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "NoConflicts",
+              "message": ""
+            }
+          ]
+        },
+        {
+          "name": "bad",
+          "supportedKinds": [
+            {
+              "group": "gateway.networking.k8s.io",
+              "kind": "HTTPRoute"
+            }
+          ],
+          "attachedRoutes": 0,
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "Programmed",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Invalid",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "InvalidCertificateRef",
+              "message": "Secret infra/bad-cert does not hold a valid certificate and key: tls: failed to find any PEM data in certificate input"
+            },
+            {
+              "type": "Conflicted",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "NoConflicts",
+              "message": ""
+            }
+          ]
+        },
+        {
+          "name": "kinds",
+          "attachedRoutes": 0,
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "Programmed",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Invalid",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "InvalidRouteKinds",
+              "message": "only HTTPRoute is supported"
+            },
+            {
+              "type": "Conflicted",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "NoConflicts",
+              "message": ""
+            }
+          ]
+        },
+        {
+          "name": "raw",
+          "attachedRoutes": 0,
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "UnsupportedProtocol",
+              "message": "protocol TCP is not supported"
+            },
+            {
+              "type": "Programmed",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Invalid",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            },
+            {
+              "type": "Conflicted",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "NoConflicts",
+              "message": ""
+            }
+          ]
+        }
+      ]
+    },
+    "infra/public-too": {
+      "addresses": [
+        {
+          "type": "IPAddress",
+          "value": "192.0.2.1"
+        }
+      ],
+      "conditions": [
+        {
+          "type": "Accepted",
+          "status": "True",
+          "observedGeneration": 2,
+          "lastTransitionTime": "2026-01-01T01:00:00Z",
+          "reason": "ListenersNotValid",
+          "message": ""
+        },
+        {
+          "type": "Programmed",
+          "status": "True",
+          "observedGeneration": 2,
+          "lastTransitionTime": "2026-01-01T01:00:00Z",
+          "reason": "Programmed",
+          "message": ""
+        }
+      ],
+      "listeners": [
+        {
+          "name": "shop",
+          "supportedKinds": [
+            {
+              "group": "gateway.networking.k8s.io",
+              "kind": "HTTPRoute"
+            }
+          ],
+          "attachedRoutes": 0,
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "Programmed",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Invalid",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            },
+            {
+              "type": "Conflicted",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "HostnameConflict",
+              "message": "older Gateway infra/public in node-lb group default holds an overlapping hostname on port 80"
+            }
+          ]
+        },
+        {
+          "name": "other",
+          "supportedKinds": [
+            {
+              "group": "gateway.networking.k8s.io",
+              "kind": "HTTPRoute"
+            }
+          ],
+          "attachedRoutes": 1,
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "Programmed",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Programmed",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            },
+            {
+              "type": "Conflicted",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "NoConflicts",
+              "message": ""
+            }
+          ]
+        },
+        {
+          "name": "api",
+          "supportedKinds": [
+            {
+              "group": "gateway.networking.k8s.io",
+              "kind": "HTTPRoute"
+            }
+          ],
+          "attachedRoutes": 1,
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "Programmed",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Programmed",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            },
+            {
+              "type": "Conflicted",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "NoConflicts",
+              "message": ""
+            }
+          ]
+        }
+      ]
+    },
+    "infra/refused": {
+      "conditions": [
+        {
+          "type": "Accepted",
+          "status": "False",
+          "observedGeneration": 2,
+          "lastTransitionTime": "2026-01-01T01:00:00Z",
+          "reason": "UnsupportedAddress",
+          "message": "spec.addresses is not supported; choose a node-lb group with spec.infrastructure.labels"
+        },
+        {
+          "type": "Programmed",
+          "status": "False",
+          "observedGeneration": 2,
+          "lastTransitionTime": "2026-01-01T01:00:00Z",
+          "reason": "Invalid",
+          "message": "the Gateway is not accepted"
+        }
+      ],
+      "listeners": [
+        {
+          "name": "http",
+          "supportedKinds": [
+            {
+              "group": "gateway.networking.k8s.io",
+              "kind": "HTTPRoute"
+            }
+          ],
+          "attachedRoutes": 0,
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "Programmed",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Invalid",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            },
+            {
+              "type": "Conflicted",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "NoConflicts",
+              "message": ""
+            }
+          ]
+        }
+      ]
+    },
+    "infra/shadowed": {
+      "conditions": [
+        {
+          "type": "Accepted",
+          "status": "True",
+          "observedGeneration": 2,
+          "lastTransitionTime": "2026-01-01T01:00:00Z",
+          "reason": "ListenersNotValid",
+          "message": ""
+        },
+        {
+          "type": "Programmed",
+          "status": "False",
+          "observedGeneration": 2,
+          "lastTransitionTime": "2026-01-01T01:00:00Z",
+          "reason": "Invalid",
+          "message": "no listener of this Gateway is served"
+        }
+      ],
+      "listeners": [
+        {
+          "name": "any",
+          "supportedKinds": [
+            {
+              "group": "gateway.networking.k8s.io",
+              "kind": "HTTPRoute"
+            }
+          ],
+          "attachedRoutes": 0,
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "Programmed",
+              "status": "False",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Invalid",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            },
+            {
+              "type": "Conflicted",
+              "status": "True",
+              "observedGeneration": 2,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "HostnameConflict",
+              "message": "older Gateway infra/public in node-lb group default holds an overlapping hostname on port 80"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "Routes": {
+    "apps/secure": {
+      "parents": [
+        {
+          "parentRef": {
+            "namespace": "infra",
+            "name": "public",
+            "sectionName": "secure"
+          },
+          "controllerName": "node-lb.dvjn.dev/gateway",
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "False",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "NotAllowedByListeners",
+              "message": "no matching listener allows this route"
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            }
+          ]
+        }
+      ]
+    },
+    "apps/shop": {
+      "parents": [
+        {
+          "parentRef": {
+            "namespace": "infra",
+            "name": "public"
+          },
+          "controllerName": "node-lb.dvjn.dev/gateway",
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "False",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "BackendNotFound",
+              "message": "Service apps/absent not found"
+            }
+          ]
+        }
+      ]
+    },
+    "apps/unsupported": {
+      "parents": [
+        {
+          "parentRef": {
+            "namespace": "infra",
+            "name": "public"
+          },
+          "controllerName": "node-lb.dvjn.dev/gateway",
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "False",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "UnsupportedValue",
+              "message": "spec.rules[0].matches[0].headers is not supported"
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            }
+          ]
+        }
+      ]
+    },
+    "apps/wiki": {
+      "parents": [
+        {
+          "parentRef": {
+            "namespace": "infra",
+            "name": "internal"
+          },
+          "controllerName": "node-lb.dvjn.dev/gateway",
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "False",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "InvalidKind",
+              "message": "backendRefs must be core Services"
+            }
+          ]
+        }
+      ]
+    },
+    "infra/api": {
+      "parents": [
+        {
+          "parentRef": {
+            "name": "public-too",
+            "sectionName": "api"
+          },
+          "controllerName": "node-lb.dvjn.dev/gateway",
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            }
+          ]
+        }
+      ]
+    },
+    "infra/bad": {
+      "parents": [
+        {
+          "parentRef": {
+            "name": "public",
+            "sectionName": "bad"
+          },
+          "controllerName": "node-lb.dvjn.dev/gateway",
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "False",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "NoMatchingParent",
+              "message": "no matching listener is programmed"
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            }
+          ]
+        }
+      ]
+    },
+    "infra/kinds": {
+      "parents": [
+        {
+          "parentRef": {
+            "name": "public",
+            "sectionName": "kinds"
+          },
+          "controllerName": "node-lb.dvjn.dev/gateway",
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "False",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "NotAllowedByListeners",
+              "message": "no matching listener allows this route"
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            }
+          ]
+        }
+      ]
+    },
+    "infra/nomatch": {
+      "parents": [
+        {
+          "parentRef": {
+            "name": "public-too",
+            "sectionName": "other"
+          },
+          "controllerName": "node-lb.dvjn.dev/gateway",
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "False",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "NoMatchingListenerHostname",
+              "message": "no matching listener's hostname intersects the route's hostnames"
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            }
+          ]
+        }
+      ]
+    },
+    "infra/other": {
+      "parents": [
+        {
+          "parentRef": {
+            "name": "public-too"
+          },
+          "controllerName": "node-lb.dvjn.dev/gateway",
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            }
+          ]
+        }
+      ]
+    },
+    "infra/secure": {
+      "parents": [
+        {
+          "parentRef": {
+            "name": "public",
+            "sectionName": "secure"
+          },
+          "controllerName": "node-lb.dvjn.dev/gateway",
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            }
+          ]
+        }
+      ]
+    },
+    "infra/secure-newer": {
+      "parents": [
+        {
+          "parentRef": {
+            "name": "public",
+            "sectionName": "secure"
+          },
+          "controllerName": "node-lb.dvjn.dev/gateway",
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            }
+          ]
+        }
+      ]
+    },
+    "infra/to-foreign": {
+      "parents": null
+    },
+    "infra/to-refused": {
+      "parents": [
+        {
+          "parentRef": {
+            "name": "refused"
+          },
+          "controllerName": "node-lb.dvjn.dev/gateway",
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "False",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "NoMatchingParent",
+              "message": "Gateway infra/refused is not accepted"
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            }
+          ]
+        }
+      ]
+    },
+    "infra/to-shadowed": {
+      "parents": [
+        {
+          "parentRef": {
+            "name": "shadowed"
+          },
+          "controllerName": "node-lb.dvjn.dev/gateway",
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "False",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "NoMatchingParent",
+              "message": "no matching listener is programmed"
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            }
+          ]
+        }
+      ]
+    },
+    "infra/wiki": {
+      "parents": [
+        {
+          "parentRef": {
+            "name": "internal",
+            "sectionName": "https"
+          },
+          "controllerName": "node-lb.dvjn.dev/gateway",
+          "conditions": [
+            {
+              "type": "Accepted",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "Accepted",
+              "message": ""
+            },
+            {
+              "type": "ResolvedRefs",
+              "status": "True",
+              "observedGeneration": 3,
+              "lastTransitionTime": "2026-01-01T01:00:00Z",
+              "reason": "ResolvedRefs",
+              "message": ""
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -5,21 +5,32 @@ The proxy runs as the `node-lb-proxy` DaemonSet. Every pod embeds Caddy and
 serves traffic. Node LB exposes the pods on your group addresses through one
 LoadBalancer Service per address group.
 
+The Node LB controller is the control plane: it creates the group Services and
+writes every Gateway API status. The proxy pods only read from the cluster.
+
 ## Install
 
 Install the Gateway API standard CRDs, v1.6.3:
 
     kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.3/standard-install.yaml
 
-Then deploy Node LB and the proxy:
+`deploy/node-lb.yaml` includes the proxy. Deploy it, or, if Node LB already
+runs, wait: the controller and the proxy pods check for the CRDs every 30
+seconds and restart once to turn layer 7 on.
 
     kubectl apply -f deploy/node-lb.yaml
-    kubectl apply -f deploy/proxy.yaml
     kubectl -n node-lb-system rollout status daemonset/node-lb-proxy
 
-`deploy/proxy.yaml` creates the GatewayClass `node-lb`, whose controller name
-is `node-lb.dvjn.dev/gateway`. If Node LB runs with `-loadbalancer-class`, set
-the same flag on the proxy.
+Until the CRDs are installed, the controller runs layer 4 alone and the proxy
+pods run, report ready and serve nothing.
+
+With the CRDs, the controller creates the GatewayClass `node-lb`, whose
+controller name is `node-lb.dvjn.dev/gateway`, if no GatewayClass of that name
+exists. It never changes an existing GatewayClass. If Node LB runs with
+`-loadbalancer-class`, the group Services get the same class.
+
+To keep layer 7 off in a cluster that has the CRDs, run the controller with
+`-gateway-api false`. The proxy pods then serve nothing.
 
 The proxy pods run on the pod network, as a non-root user, with no added
 capabilities. Schedule them on the nodes that hold group addresses: a node
@@ -211,8 +222,8 @@ route's hostnames on its Gateway's `status.addresses`.
 
 ## The group Service
 
-For each group with at least one served Gateway, the proxy creates a Service
-named `proxy-<group>-<hash>` in `node-lb-system`:
+For each group with at least one served Gateway, the controller creates a
+Service named `proxy-<group>-<hash>` in `node-lb-system`:
 
     kubectl -n node-lb-system get services -l app.kubernetes.io/managed-by=node-lb-proxy
 
@@ -225,8 +236,10 @@ named `proxy-<group>-<hash>` in `node-lb-system`:
   `node-lb.dvjn.dev/gateways` annotation. Other infrastructure labels and
   annotations of the Gateways are not copied.
 - It is deleted when its group has no served Gateway left.
+- Its `app.kubernetes.io/managed-by: node-lb-proxy` label names the component
+  it serves. The label is kept from 0.2.0, so upgrades adopt the Services.
 
-Do not edit it: the elected proxy pod rewrites the fields it owns.
+Do not edit it: the controller rewrites the fields it owns.
 
 ## Limits
 
@@ -234,8 +247,9 @@ Do not edit it: the elected proxy pod rewrites the fields it owns.
   supported.
 - No ReferenceGrant: certificateRefs and backendRefs must be in the namespace of
   the Gateway or route. Other namespaces are refused with `RefNotPermitted`.
-- The proxy can read every Secret in the cluster, because RBAC cannot filter
-  by Secret type. It caches only `kubernetes.io/tls` Secrets.
+- The controller and the proxy can read every Secret in the cluster, because
+  RBAC cannot filter by Secret type. They cache only `kubernetes.io/tls`
+  Secrets.
 - Gateway-level TLS settings (`spec.tls`, such as client certificate
   validation) and listener `tls.options` are not supported. Such Gateways and
   listeners are refused rather than served with weaker TLS.
@@ -243,3 +257,29 @@ Do not edit it: the elected proxy pod rewrites the fields it owns.
   because no ListenerSet can attach.
 - Caddy serves HTTP/1.1 on HTTP listeners and HTTP/1.1 and HTTP/2 on HTTPS
   listeners. HTTP/3 is off.
+
+## Upgrading from 0.2.0
+
+Apply the new manifest:
+
+    kubectl apply -f deploy/node-lb.yaml
+
+It replaces `deploy/proxy.yaml`. The proxy's ServiceAccount, ClusterRole,
+ClusterRoleBinding and DaemonSet keep their names, so applying the new file
+updates them in place. Delete nothing by hand:
+
+- The controller keeps the existing GatewayClass `node-lb` and adopts the group
+  Services in place, so their addresses do not change.
+- The 0.2.0 proxy pods keep serving until the DaemonSet replaces them.
+- Once no 0.2.0 proxy pod is left, the controller deletes the 0.2.0 proxy's
+  Lease `proxy.node-lb.dvjn.dev` and its Role and RoleBinding `node-lb-proxy`.
+
+With Flux or another tool that prunes, point it at `deploy/node-lb.yaml` alone.
+The tool then deletes the GatewayClass `node-lb` and the Role and RoleBinding
+`node-lb-proxy`, because the new file does not hold them. Expect a short
+layer 7 interruption until the controller recreates the class; it recovers on
+its own. The group Services and their addresses normally stay. To
+avoid the interruption, annotate those three objects with
+`kustomize.toolkit.fluxcd.io/prune: disabled` before the upgrade; the
+controller still removes the Role and RoleBinding when they are no longer
+needed.
