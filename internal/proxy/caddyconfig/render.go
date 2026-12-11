@@ -8,9 +8,14 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dvjn/node-lb/internal/proxy"
 )
+
+// GracePeriod is how long Caddy lets requests finish when it stops or
+// reloads.
+const GracePeriod = 10 * time.Second
 
 // Render builds the Caddy config for the served servers of every group.
 // Each (group, listener port) pair becomes one Caddy server on its internal
@@ -20,7 +25,7 @@ func Render(plan proxy.Plan, ports proxy.PortMap, dataDir string) ([]byte, error
 		Admin:   admin{Disabled: true, Config: adminConfig{Persist: false}},
 		Storage: storage{Module: "file_system", Root: dataDir},
 		Apps: apps{
-			HTTP: httpApp{GracePeriod: "10s", Servers: map[string]*server{}},
+			HTTP: httpApp{GracePeriod: GracePeriod.String(), Servers: map[string]*server{}},
 			TLS:  tlsApp{DisableOCSPStapling: true, DisableStorageCheck: true, DisableStorageClean: true},
 		},
 	}
