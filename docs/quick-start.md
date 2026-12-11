@@ -10,7 +10,7 @@ You need:
 
     kubectl apply -f deploy/node-lb.yaml
     kubectl -n node-lb-system rollout status deployment/node-lb-controller
-    kubectl -n node-lb-system rollout status daemonset/node-lb-agent
+    kubectl -n node-lb-system rollout status daemonset/node-lb-forwarder
 
 The manifest also deploys the proxy for the [Gateway API](gateway.md). Its pods
 serve nothing until the Gateway API CRDs are installed.

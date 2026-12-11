@@ -4,9 +4,13 @@ import (
 	"errors"
 	"testing"
 
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/dvjn/node-lb/internal/domain"
 	"github.com/dvjn/node-lb/internal/managertest"
 )
 
@@ -46,8 +50,11 @@ func TestGatewayAPIEnabled(t *testing.T) {
 	}
 }
 
+const namespace = "node-lb-system"
+
 // Invariant: with layer 7 off, the controller is exactly the layer 4
-// controller: no Gateway API type, no Secret cache, one reconciler.
+// controller: no Gateway API type, no Secret cache, the service reconciler
+// and the agent's retirement.
 func TestLayer4AloneIsUnchanged(t *testing.T) {
 	scheme, err := newScheme(false)
 	if err != nil {
@@ -56,25 +63,57 @@ func TestLayer4AloneIsUnchanged(t *testing.T) {
 	if scheme.Recognizes(gatewayKind) {
 		t.Error("the layer 4 scheme registers Gateway API types")
 	}
-	if len(cacheOptions(false).ByObject) != 0 {
-		t.Error("the layer 4 cache has per-object settings")
-	}
-	m, err := capture(t, config{gatewayAPI: gatewayAPIOff}, false)
+	assertCaches(t, cacheOptions(namespace, false).ByObject, false)
+	m, err := capture(t, config{gatewayAPI: gatewayAPIOff, namespace: namespace}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Runnables) != 1 || !managertest.NeedsLeader(m.Runnables[0]) {
-		t.Errorf("setup added %d runnables, want only the leader-elected service reconciler", len(m.Runnables))
+	if len(m.Runnables) != 2 {
+		t.Fatalf("setup added %d runnables, want the service reconciler and the agent's retirement", len(m.Runnables))
+	}
+	for i, r := range m.Runnables {
+		if !managertest.NeedsLeader(r) {
+			t.Errorf("runnable %d (%T) runs without leadership", i, r)
+		}
+	}
+}
+
+// assertCaches checks that only the forwarder Leases of the namespace are
+// cached and, with layer 7, only TLS Secrets.
+func assertCaches(t *testing.T, byObject map[client.Object]cache.ByObject, layer7 bool) {
+	t.Helper()
+	want := 1
+	if layer7 {
+		want = 2
+	}
+	if len(byObject) != want {
+		t.Errorf("cache settings = %v, want %d", byObject, want)
+	}
+	for object, settings := range byObject {
+		switch object.(type) {
+		case *coordinationv1.Lease:
+			_, inNamespace := settings.Namespaces[namespace]
+			if len(settings.Namespaces) != 1 || !inNamespace || settings.Label == nil ||
+				settings.Label.String() != domain.ForwarderLeaseLabel+"="+domain.ForwarderLeaseLabelValue {
+				t.Errorf("Leases are cached with %+v, want the forwarder Leases of %s only", settings, namespace)
+			}
+		case *corev1.Secret:
+			if !layer7 || settings.Field == nil {
+				t.Errorf("Secrets are cached with %+v, want TLS Secrets with layer 7 only", settings)
+			}
+		default:
+			t.Errorf("unexpected cache settings for %T", object)
+		}
 	}
 }
 
 func TestLayer4WaitsForTheCRDs(t *testing.T) {
-	m, err := capture(t, config{gatewayAPI: gatewayAPIAuto}, false)
+	m, err := capture(t, config{gatewayAPI: gatewayAPIAuto, namespace: namespace}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Runnables) != 2 || managertest.NeedsLeader(m.Runnables[1]) {
-		t.Errorf("setup added %d runnables, want the service reconciler and a watcher that runs on every replica", len(m.Runnables))
+	if len(m.Runnables) != 3 || managertest.NeedsLeader(m.Runnables[2]) {
+		t.Errorf("setup added %d runnables, want the service reconciler, the agent's retirement and a watcher that runs on every replica", len(m.Runnables))
 	}
 }
 
@@ -87,22 +126,14 @@ func TestLayer7WritesOnlyAsLeader(t *testing.T) {
 	if !scheme.Recognizes(gatewayKind) {
 		t.Error("the layer 7 scheme lacks Gateway API types")
 	}
-	byObject := cacheOptions(true).ByObject
-	if len(byObject) != 1 {
-		t.Errorf("layer 7 cache settings = %v, want only Secrets", byObject)
-	}
-	for object, settings := range byObject {
-		if _, ok := object.(*corev1.Secret); !ok || settings.Field == nil {
-			t.Errorf("layer 7 caches %T with %+v, want TLS Secrets only", object, settings)
-		}
-	}
+	assertCaches(t, cacheOptions(namespace, true).ByObject, true)
 
-	m, err := capture(t, config{gatewayAPI: gatewayAPIAuto, namespace: "node-lb-system"}, true)
+	m, err := capture(t, config{gatewayAPI: gatewayAPIAuto, namespace: namespace}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Runnables) != 3 {
-		t.Fatalf("setup added %d runnables, want the service and Gateway API reconcilers and the lease retirer", len(m.Runnables))
+	if len(m.Runnables) != 4 {
+		t.Fatalf("setup added %d runnables, want the service and Gateway API reconcilers and the agent and lease retirers", len(m.Runnables))
 	}
 	for i, r := range m.Runnables {
 		if !managertest.NeedsLeader(r) {
@@ -111,15 +142,17 @@ func TestLayer7WritesOnlyAsLeader(t *testing.T) {
 	}
 }
 
-func TestLayer7NeedsTheNamespace(t *testing.T) {
-	if _, err := capture(t, config{gatewayAPI: gatewayAPIAuto}, true); err == nil {
-		t.Error("setup guessed a namespace for the group Services")
+func TestControllerNeedsTheNamespace(t *testing.T) {
+	for _, layer7 := range []bool{false, true} {
+		if _, err := managerOptions(config{gatewayAPI: gatewayAPIAuto}, layer7); err == nil {
+			t.Errorf("layer7=%v: guessed a namespace for the forwarder Leases and the group Services", layer7)
+		}
 	}
 }
 
 func TestControllerReleasesItsLease(t *testing.T) {
 	for _, layer7 := range []bool{false, true} {
-		options, err := managerOptions(config{namespace: "node-lb-system"}, layer7)
+		options, err := managerOptions(config{namespace: namespace}, layer7)
 		if err != nil {
 			t.Fatal(err)
 		}

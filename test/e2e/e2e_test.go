@@ -658,7 +658,7 @@ func TestLoadBalancerClassMode(t *testing.T) {
 	}
 }
 
-var classModeWorkloads = []string{"deployment/node-lb-controller", "daemonset/node-lb-agent"}
+var classModeWorkloads = []string{"deployment/node-lb-controller", "daemonset/node-lb-forwarder"}
 
 func captureWorkloadArgs(t *testing.T) map[string]string {
 	t.Helper()

@@ -1,5 +1,5 @@
-// Package agent programs controller-approved bindings on each node.
-package agent
+// Package forwarder programs controller-approved bindings on each node.
+package forwarder
 
 import (
 	"context"
@@ -37,6 +37,9 @@ type Reconciler struct {
 	// HostAddresses lists the node's interface addresses; nil skips the check.
 	HostAddresses func() ([]netip.Addr, error)
 
+	// Heartbeat learns of every sync; nil skips it.
+	Heartbeat *Heartbeat
+
 	lastMissing string
 }
 
@@ -60,7 +63,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result
 	}
 
 	bindings := NodeBindings(services, nodeList.Items, sliceList.Items, r.NodeName, r.LoadBalancerClass)
-	if err := r.NFT.Sync(ctx, bindings); err != nil {
+	err := r.NFT.Sync(ctx, bindings)
+	if r.Heartbeat != nil {
+		r.Heartbeat.Synced(err)
+	}
+	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("syncing nftables: %w", err)
 	}
 	r.warnMissingLocalAddresses(ctx, bindings)
@@ -183,7 +190,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: r.NodeName}}}
 	}
 	return ctrl.NewControllerManagedBy(mgr).
-		Named("agent").
+		Named("forwarder").
 		For(&corev1.Service{}, builder.WithPredicates(service.LoadBalancerServicePredicate())).
 		Watches(&corev1.Node{}, handler.EnqueueRequestsFromMapFunc(enqueueSelf),
 			builder.WithPredicates(service.NodeChangePredicate())).

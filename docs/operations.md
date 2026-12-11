@@ -5,7 +5,7 @@
 Check the workloads and a Service:
 
     kubectl -n node-lb-system rollout status deployment/node-lb-controller
-    kubectl -n node-lb-system rollout status daemonset/node-lb-agent
+    kubectl -n node-lb-system rollout status daemonset/node-lb-forwarder
     kubectl get service <name> \
       -o jsonpath='{.status.loadBalancer.ingress[*].ip}'
     kubectl get events --field-selector involvedObject.name=<name>
@@ -30,11 +30,32 @@ With the Gateway API CRDs installed, check the proxy and its group Services:
     kubectl -n node-lb-system get services -l app.kubernetes.io/managed-by=node-lb-proxy
     kubectl get gateways -A
 
-After an upgrade from 0.2.0, the 0.2.0 proxy's Lease, Role and RoleBinding are
-gone once its last pod is. This returns nothing:
+Check that every forwarder reports. Each Node has a Lease `forwarder-<node>`
+renewed every 10 seconds:
+
+    kubectl -n node-lb-system get leases \
+      -l app.kubernetes.io/managed-by=node-lb-forwarder \
+      -o custom-columns=NAME:.metadata.name,RENEWED:.spec.renewTime
+
+Upgrading from 0.2.0: the controller and the forwarder now read their
+namespace from `POD_NAMESPACE`, which `deploy/node-lb.yaml` sets. A deployment
+built from other manifests must set it on both, or they do not start.
+
+After the upgrade, the forwarder replaces the agent. It adopts the agent's
+nftables tables, so traffic continues while one replaces the other. Once the
+controller has seen the forwarder of every Node with group addresses renew its
+Lease, it deletes the agent's DaemonSet, ServiceAccount, ClusterRole and
+ClusterRoleBinding, `node-lb-agent`; a tool that prunes deletes them first.
+While a forwarder does not report, the agent stays, and the controller logs
+which Nodes it waits for. The
+0.2.0 proxy's Lease, Role and RoleBinding are gone once its last pod is. This
+returns nothing:
 
     kubectl -n node-lb-system get lease/proxy.node-lb.dvjn.dev \
-      role/node-lb-proxy rolebinding/node-lb-proxy --ignore-not-found
+      role/node-lb-proxy rolebinding/node-lb-proxy \
+      daemonset/node-lb-agent serviceaccount/node-lb-agent \
+      clusterrole/node-lb-agent clusterrolebinding/node-lb-agent \
+      --ignore-not-found
 
 ## Events
 
@@ -47,7 +68,7 @@ gone once its last pod is. This returns nothing:
 | `AddressConflict` | Another Service owns the requested address and port. |
 | `BoundAnnotationConflict` | The stored binding conflicts with another Service. |
 | `Pending` | A required backend or address family is unavailable. |
-| `AddressesWithdrawn` | The Node is not eligible, and its addresses are not advertised. |
+| `AddressesWithdrawn` | The Node is not eligible, and its addresses are not advertised. The message names why, such as `forwarder not reporting`. |
 
 ## Uninstall
 
@@ -87,7 +108,7 @@ Then remove the deployed resources:
 
 ## Deployment boundary
 
-Run one deployment per cluster. Every agent owns the `node-lb-*` nftables
+Run one deployment per cluster. Every forwarder owns the `node-lb-*` nftables
 namespace and removes tables outside its desired state. Two deployments would
 interfere.
 

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,6 +31,9 @@ func newScheme(t *testing.T) *runtime.Scheme {
 	}
 	if err := discoveryv1.AddToScheme(scheme); err != nil {
 		t.Fatalf("adding discoveryv1 to scheme: %v", err)
+	}
+	if err := coordinationv1.AddToScheme(scheme); err != nil {
+		t.Fatalf("adding coordinationv1 to scheme: %v", err)
 	}
 	return scheme
 }

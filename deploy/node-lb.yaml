@@ -1,4 +1,4 @@
-# node-lb: the controller, the per-node nftables agent and the per-node
+# node-lb: the controller, the per-node nftables forwarder and the per-node
 # proxy. Applies with or without the Gateway API CRDs; the controller and the
 # proxy turn layer 7 on once the CRDs are installed.
 apiVersion: v1
@@ -15,7 +15,7 @@ metadata:
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: node-lb-agent
+  name: node-lb-forwarder
   namespace: node-lb-system
 ---
 apiVersion: v1
@@ -44,6 +44,11 @@ rules:
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["create", "patch"]
+  # Retires 0.2.0's agent; remove in 0.4.0.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles", "clusterrolebindings"]
+    resourceNames: ["node-lb-agent"]
+    verbs: ["delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -58,7 +63,9 @@ subjects:
     name: node-lb-controller
     namespace: node-lb-system
 ---
-# Leader election is scoped to this namespace.
+# Leader election is scoped to this namespace, where the controller also
+# reads the forwarder Leases. The deletes retire 0.2.0's agent; remove them in
+# 0.4.0.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -68,6 +75,14 @@ rules:
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["daemonsets"]
+    resourceNames: ["node-lb-agent"]
+    verbs: ["get", "delete"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    resourceNames: ["node-lb-agent"]
+    verbs: ["delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -154,7 +169,7 @@ subjects:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: node-lb-agent
+  name: node-lb-forwarder
 rules:
   - apiGroups: [""]
     resources: ["services", "nodes"]
@@ -166,14 +181,39 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: node-lb-agent
+  name: node-lb-forwarder
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: node-lb-agent
+  name: node-lb-forwarder
 subjects:
   - kind: ServiceAccount
-    name: node-lb-agent
+    name: node-lb-forwarder
+    namespace: node-lb-system
+---
+# Each forwarder renews its node's Lease, forwarder-<node>, here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: node-lb-forwarder
+  namespace: node-lb-system
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: node-lb-forwarder
+  namespace: node-lb-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: node-lb-forwarder
+subjects:
+  - kind: ServiceAccount
+    name: node-lb-forwarder
     namespace: node-lb-system
 ---
 # The proxy only reads.
@@ -268,20 +308,27 @@ spec:
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: node-lb-agent
+  name: node-lb-forwarder
   namespace: node-lb-system
   labels:
-    app.kubernetes.io/name: node-lb-agent
+    app.kubernetes.io/name: node-lb-forwarder
 spec:
   selector:
     matchLabels:
-      app.kubernetes.io/name: node-lb-agent
+      app.kubernetes.io/name: node-lb-forwarder
+  # Start the new pod before stopping the old one, so the node's Lease keeps
+  # renewing; both compute the same tables.
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: node-lb-agent
+        app.kubernetes.io/name: node-lb-forwarder
     spec:
-      serviceAccountName: node-lb-agent
+      serviceAccountName: node-lb-forwarder
       # Required to program host nftables.
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
@@ -294,10 +341,10 @@ spec:
       # nodeSelector:
       #   node-lb.dvjn.dev/node: "true"
       containers:
-        - name: agent
+        - name: forwarder
           # Pin a released digest for production.
           image: ghcr.io/dvjn/node-lb:edge
-          command: ["agent"]
+          command: ["forwarder"]
           # Set the same class on both workloads and managed Services.
           # args: ["-loadbalancer-class", "node-lb.dvjn.dev/loadbalancer"]
           env:
@@ -305,6 +352,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
           # No fixed probe port on hostNetwork.
           securityContext:
             allowPrivilegeEscalation: false
