@@ -1,19 +1,29 @@
 # Node LB
 
-A better NodePort for Kubernetes.
+Load balancing for Kubernetes on the IP addresses your nodes already have:
+layer 4 for any Service, layer 7 for HTTP and HTTPS through the Gateway API.
 
-Node LB makes Services available on IP addresses routed to your nodes. Assign an
-IP to a node, create a LoadBalancer Service, and use the Service on its normal
-port.
+- **Layer 4: LoadBalancer Services.** Assign addresses to nodes, create a
+  LoadBalancer Service, and use it on its normal port. Addresses can be private,
+  tailnet or public, including public IPs behind a cloud's 1:1 NAT. Each node
+  forwards its addresses in the kernel with nftables, keeps client IPs with
+  `externalTrafficPolicy: Local`, and stops advertising its addresses while it
+  is not Ready or is cordoned.
+- **Layer 7: Gateway API.** The `proxy` component runs Caddy on your address
+  groups and serves Gateways and HTTPRoutes: TLS from cert-manager Secrets,
+  host and path routing, redirects, and per-request balancing across pods.
+  Gateways in one address group share its addresses, and External DNS
+  publishes their routes from Gateway status.
 
 ## Get started
 
-Follow the [quick start](docs/quick-start.md).
+Follow the [quick start](docs/quick-start.md) for LoadBalancer Services, then
+the [Gateway API guide](docs/gateway.md) for HTTP and HTTPS routing.
 
 ## Documentation
 
 - [Configuration](docs/configuration.md)
-- [Gateway](docs/gateway.md)
+- [Gateway API](docs/gateway.md)
 - [Operations](docs/operations.md)
 
 ## Development

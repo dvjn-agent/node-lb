@@ -1,8 +1,8 @@
-# Gateway
+# Gateway API
 
-The `gateway` command is a Gateway API implementation for HTTP and HTTPS. It
-runs as the `node-lb-gateway` DaemonSet. Every pod embeds Caddy and serves
-traffic. Node LB exposes the pods on your group addresses through one
+Node LB serves Gateway API HTTP and HTTPS routes through its `proxy` component.
+The proxy runs as the `node-lb-proxy` DaemonSet. Every pod embeds Caddy and
+serves traffic. Node LB exposes the pods on your group addresses through one
 LoadBalancer Service per address group.
 
 ## Install
@@ -11,20 +11,19 @@ Install the Gateway API standard CRDs, v1.6.3:
 
     kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.3/standard-install.yaml
 
-Then deploy Node LB and the gateway:
+Then deploy Node LB and the proxy:
 
     kubectl apply -f deploy/node-lb.yaml
-    kubectl apply -f deploy/gateway.yaml
-    kubectl -n node-lb-system rollout status daemonset/node-lb-gateway
+    kubectl apply -f deploy/proxy.yaml
+    kubectl -n node-lb-system rollout status daemonset/node-lb-proxy
 
-`deploy/gateway.yaml` creates the GatewayClass `node-lb`, whose controller name
+`deploy/proxy.yaml` creates the GatewayClass `node-lb`, whose controller name
 is `node-lb.dvjn.dev/gateway`. If Node LB runs with `-loadbalancer-class`, set
-the same flag on the gateway.
+the same flag on the proxy.
 
-The gateway pods run on the pod network, as a non-root user, with no added
+The proxy pods run on the pod network, as a non-root user, with no added
 capabilities. Schedule them on the nodes that hold group addresses: a node
-advertises its addresses for the gateway only while a ready gateway pod runs on
-it.
+advertises its addresses for the proxy only while a ready proxy pod runs on it.
 
 ## Create a Gateway
 
@@ -98,7 +97,7 @@ create a Certificate whose `secretName` the listener references:
         kind: ClusterIssuer
         name: letsencrypt
 
-Renewed certificates are served as soon as the Secret changes. The gateway
+Renewed certificates are served as soon as the Secret changes. The proxy
 never obtains certificates itself.
 
 A listener whose certificate cannot be loaded is not served. Its status shows
@@ -166,7 +165,7 @@ filters, timeouts, retries and session persistence.
 
 ### Backends
 
-The gateway sends each request to a ready endpoint from the Service's
+The proxy sends each request to a ready endpoint from the Service's
 EndpointSlices, not to the ClusterIP, so requests on one client connection are
 spread across pods. Each backendRef gets weight/(sum of weights) of the
 requests, whatever its pod count.
@@ -212,13 +211,13 @@ route's hostnames on its Gateway's `status.addresses`.
 
 ## The group Service
 
-For each group with at least one served Gateway, the gateway creates a Service
-named `gw-<group>-<hash>` in `node-lb-system`:
+For each group with at least one served Gateway, the proxy creates a Service
+named `proxy-<group>-<hash>` in `node-lb-system`:
 
-    kubectl -n node-lb-system get services -l app.kubernetes.io/managed-by=node-lb-gateway
+    kubectl -n node-lb-system get services -l app.kubernetes.io/managed-by=node-lb-proxy
 
 - It is a LoadBalancer Service with `externalTrafficPolicy: Local` and no
-  NodePorts. Its selector matches the gateway pods.
+  NodePorts. Its selector matches the proxy pods.
 - Its ports are the listener ports of the group's Gateways. Each target port is
   an internal port from 10000 to 19999 where Caddy listens for that group and
   port.
@@ -227,7 +226,7 @@ named `gw-<group>-<hash>` in `node-lb-system`:
   annotations of the Gateways are not copied.
 - It is deleted when its group has no served Gateway left.
 
-Do not edit it: the elected gateway pod rewrites the fields it owns.
+Do not edit it: the elected proxy pod rewrites the fields it owns.
 
 ## Limits
 
@@ -235,7 +234,7 @@ Do not edit it: the elected gateway pod rewrites the fields it owns.
   supported.
 - No ReferenceGrant: certificateRefs and backendRefs must be in the namespace of
   the Gateway or route. Other namespaces are refused with `RefNotPermitted`.
-- The gateway can read every Secret in the cluster, because RBAC cannot filter
+- The proxy can read every Secret in the cluster, because RBAC cannot filter
   by Secret type. It caches only `kubernetes.io/tls` Secrets.
 - Gateway-level TLS settings (`spec.tls`, such as client certificate
   validation) and listener `tls.options` are not supported. Such Gateways and
