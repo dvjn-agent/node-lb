@@ -1,22 +1,19 @@
-package gatewayapi
+package proxy
 
 import (
 	"slices"
 	"strings"
-
-	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
-// intersectHostnames returns the hostnames a route serves on a listener. An
+// IntersectHostnames returns the hostnames a route serves on a listener. An
 // empty string stands for every hostname. No result means the route does not
 // attach to the listener.
-func intersectHostnames(listener string, route []gatewayv1.Hostname) []string {
+func IntersectHostnames(listener string, route []string) []string {
 	if len(route) == 0 {
 		return []string{listener}
 	}
 	var hosts []string
-	for _, raw := range route {
-		host := string(raw)
+	for _, host := range route {
 		switch {
 		case listener == "" || host == listener:
 			hosts = append(hosts, host)
@@ -30,9 +27,9 @@ func intersectHostnames(listener string, route []gatewayv1.Hostname) []string {
 	return slices.Compact(hosts)
 }
 
-// hostnamesOverlap reports whether some request hostname matches both
+// HostnamesOverlap reports whether some request hostname matches both
 // listener hostnames. An empty hostname matches every request.
-func hostnamesOverlap(a, b string) bool {
+func HostnamesOverlap(a, b string) bool {
 	return a == "" || b == "" || a == b || covers(a, b) || covers(b, a)
 }
 

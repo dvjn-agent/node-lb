@@ -19,6 +19,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/dvjn/node-lb/internal/proxy"
 	"github.com/dvjn/node-lb/internal/proxy/caddy"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi"
 	"github.com/dvjn/node-lb/internal/proxy/reconciler"
@@ -43,11 +44,8 @@ func main() {
 		logger.Error(errors.New("POD_NAMESPACE environment variable is not set"), "unable to start proxy")
 		os.Exit(1)
 	}
-	options := gatewayapi.Options{
-		ControllerName:    gatewayv1.GatewayController(*controllerName),
-		Namespace:         namespace,
-		LoadBalancerClass: *loadBalancerClass,
-	}
+	options := gatewayapi.Options{ControllerName: gatewayv1.GatewayController(*controllerName)}
+	proxyOptions := proxy.Options{Namespace: namespace, LoadBalancerClass: *loadBalancerClass}
 
 	scheme := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(scheme); err != nil {
@@ -80,12 +78,12 @@ func main() {
 	}
 
 	caddyRuntime := &caddy.Runtime{}
-	serve := &reconciler.ServeReconciler{Client: manager.GetClient(), Loader: caddyRuntime, Options: options, DataDir: *dataDir}
+	serve := &reconciler.ServeReconciler{Client: manager.GetClient(), Loader: caddyRuntime, Options: options, Proxy: proxyOptions, DataDir: *dataDir}
 	if err := serve.SetupWithManager(manager); err != nil {
 		logger.Error(err, "unable to set up serve reconciler")
 		os.Exit(1)
 	}
-	status := &reconciler.StatusReconciler{Client: manager.GetClient(), Options: options}
+	status := &reconciler.StatusReconciler{Client: manager.GetClient(), Options: options, Proxy: proxyOptions}
 	if err := status.SetupWithManager(manager); err != nil {
 		logger.Error(err, "unable to set up status reconciler")
 		os.Exit(1)
@@ -101,7 +99,7 @@ func main() {
 	}
 
 	logger.Info("starting proxy", "controllerName", options.ControllerName, "namespace", namespace,
-		"loadBalancerClass", options.LoadBalancerClass)
+		"loadBalancerClass", proxyOptions.LoadBalancerClass)
 	if err := manager.Start(ctrl.SetupSignalHandler()); err != nil {
 		logger.Error(err, "proxy exited with error")
 		os.Exit(1)

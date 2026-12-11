@@ -7,6 +7,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	"github.com/dvjn/node-lb/internal/proxy"
 )
 
 func resolveListeners(gateway *gatewayv1.Gateway, secrets map[types.NamespacedName]*corev1.Secret) []*Listener {
@@ -157,7 +159,7 @@ func assignConflicts(gateways []*Gateway, group string) {
 				continue
 			}
 			for _, held := range claim.held {
-				if hostnamesOverlap(held.hostname, listener.Hostname) {
+				if proxy.HostnamesOverlap(held.hostname, listener.Hostname) {
 					listener.Conflict = string(gatewayv1.ListenerReasonHostnameConflict)
 					listener.ConflictMessage = fmt.Sprintf("older Gateway %s in node-lb group %s holds an overlapping hostname on port %d",
 						held.gateway.Key, group, listener.Port)

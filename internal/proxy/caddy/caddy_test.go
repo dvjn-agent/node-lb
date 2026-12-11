@@ -203,7 +203,7 @@ func (f *fixture) render(dataDir string) []byte {
 		Services:       services,
 		EndpointSlices: slices,
 		Secrets:        secrets,
-	}, gatewayapi.Options{ControllerName: gatewayapi.DefaultControllerName, Namespace: "node-lb-system"})
+	}, gatewayapi.Options{ControllerName: gatewayapi.DefaultControllerName})
 	ports := gatewayapi.PortMap{
 		"default":  {80: f.ports["a-http"], 443: f.ports["a-https"]},
 		"internal": {80: f.ports["b-http"], 443: f.ports["b-https"]},

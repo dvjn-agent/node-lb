@@ -6,6 +6,8 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+
+	"github.com/dvjn/node-lb/internal/proxy"
 )
 
 // Internal ports are where Caddy listens inside the pod; each (group,
@@ -21,7 +23,7 @@ type PortMap map[string]map[int32]int32
 // AllocatePorts keeps every internal port already published on a group's
 // Service, then places new ones at a hash-preferred free port. The second
 // result names groups for which the range ran out.
-func AllocatePorts(m Model, services []corev1.Service, o Options) (PortMap, map[string]bool) {
+func AllocatePorts(m Model, services []corev1.Service, o proxy.Options) (PortMap, map[string]bool) {
 	allocated := PortMap{}
 	used := map[int32]bool{}
 	for _, group := range m.Groups {
@@ -72,7 +74,7 @@ func freePort(key string, used map[int32]bool) (int32, bool) {
 // ServedPorts reads the internal ports the leader has published. A pod
 // serves a listener port only once its group's Service maps it, and never
 // serves one internal port for two groups.
-func ServedPorts(m Model, services []corev1.Service, o Options) PortMap {
+func ServedPorts(m Model, services []corev1.Service, o proxy.Options) PortMap {
 	served := PortMap{}
 	used := map[int32]bool{}
 	for _, group := range m.Groups {
@@ -93,7 +95,7 @@ func ServedPorts(m Model, services []corev1.Service, o Options) PortMap {
 }
 
 // GroupService returns the managed Service of a group, or nil.
-func GroupService(services []corev1.Service, group string, o Options) *corev1.Service {
+func GroupService(services []corev1.Service, group string, o proxy.Options) *corev1.Service {
 	name := ServiceName(group)
 	for i := range services {
 		service := &services[i]

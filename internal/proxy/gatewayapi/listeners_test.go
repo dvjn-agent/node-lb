@@ -308,7 +308,7 @@ func TestTLSOptionsAreRefused(t *testing.T) {
 		t.Errorf("listener Accepted = %+v, want UnsupportedValue", c)
 	}
 
-	ports, _ := AllocatePorts(m, nil, testOptions)
+	ports, _ := AllocatePorts(m, nil, testProxyOptions)
 	if len(m.Groups) != 1 || len(m.Groups[0].Gateways) != 1 || len(ports["default"]) != 1 || ports["default"][443] != 0 {
 		t.Errorf("refused Gateway or listener contributed to the group: groups %+v ports %v", m.Groups, ports)
 	}

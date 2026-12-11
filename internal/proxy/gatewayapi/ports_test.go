@@ -11,7 +11,7 @@ import (
 
 func groupService(group string, ports map[int32]int32) corev1.Service {
 	svc := corev1.Service{ObjectMeta: metav1.ObjectMeta{
-		Namespace: testOptions.Namespace, Name: ServiceName(group),
+		Namespace: testProxyOptions.Namespace, Name: ServiceName(group),
 		Labels: map[string]string{ManagedByLabel: ManagedByValue},
 	}}
 	for port, target := range ports {
@@ -30,7 +30,7 @@ func twoGroups() Model {
 }
 
 func TestAllocatePortsIsPerGroupAndPort(t *testing.T) {
-	ports, exhausted := AllocatePorts(twoGroups(), nil, testOptions)
+	ports, exhausted := AllocatePorts(twoGroups(), nil, testProxyOptions)
 	if len(exhausted) != 0 {
 		t.Fatalf("exhausted = %v", exhausted)
 	}
@@ -54,7 +54,7 @@ func TestAllocatePortsKeepsPublishedPorts(t *testing.T) {
 		groupService("default", map[int32]int32{80: 12345, 443: 12346}),
 		groupService("internal", map[int32]int32{80: 15000}),
 	}
-	ports, _ := AllocatePorts(m, services, testOptions)
+	ports, _ := AllocatePorts(m, services, testProxyOptions)
 	if ports["default"][80] != 12345 || ports["default"][443] != 12346 || ports["internal"][80] != 15000 {
 		t.Errorf("published ports not kept: %v", ports)
 	}
@@ -65,7 +65,7 @@ func TestAllocatePortsOlderGroupWinsADuplicate(t *testing.T) {
 		groupService("default", map[int32]int32{80: 12345}),
 		groupService("internal", map[int32]int32{80: 12345}),
 	}
-	ports, _ := AllocatePorts(twoGroups(), services, testOptions)
+	ports, _ := AllocatePorts(twoGroups(), services, testProxyOptions)
 	if ports["default"][80] != 12345 || ports["internal"][80] == 12345 {
 		t.Errorf("duplicate internal port not resolved for the older group: %v", ports)
 	}
@@ -73,16 +73,16 @@ func TestAllocatePortsOlderGroupWinsADuplicate(t *testing.T) {
 
 func TestAllocatePortsHashPreferredAndProbing(t *testing.T) {
 	m := twoGroups()
-	ports, _ := AllocatePorts(m, nil, testOptions)
+	ports, _ := AllocatePorts(m, nil, testProxyOptions)
 	preferred := ports["internal"][80]
 
-	again, _ := AllocatePorts(m, nil, testOptions)
+	again, _ := AllocatePorts(m, nil, testProxyOptions)
 	if again["internal"][80] != preferred {
 		t.Errorf("allocation is not deterministic: %d then %d", preferred, again["internal"][80])
 	}
 
 	taken := groupService("default", map[int32]int32{80: preferred})
-	probed, _ := AllocatePorts(m, []corev1.Service{taken}, testOptions)
+	probed, _ := AllocatePorts(m, []corev1.Service{taken}, testProxyOptions)
 	if probed["internal"][80] == preferred || probed["default"][80] != preferred {
 		t.Errorf("a taken preferred port was not probed past: %v", probed)
 	}
@@ -106,7 +106,7 @@ func TestAllocatePortsExhaustion(t *testing.T) {
 	for port := range big {
 		m.Groups[0].Ports = append(m.Groups[0].Ports, port)
 	}
-	_, exhausted := AllocatePorts(m, []corev1.Service{hog}, testOptions)
+	_, exhausted := AllocatePorts(m, []corev1.Service{hog}, testProxyOptions)
 	if !exhausted["internal"] || exhausted["default"] {
 		t.Errorf("exhausted = %v, want only internal", exhausted)
 	}
@@ -121,7 +121,7 @@ func TestServedPorts(t *testing.T) {
 	stale := groupService("gone", map[int32]int32{80: 16000})
 	published := groupService("default", map[int32]int32{80: 12345, 8080: 12347})
 
-	served := ServedPorts(m, []corev1.Service{unmanaged, elsewhere, stale, published}, testOptions)
+	served := ServedPorts(m, []corev1.Service{unmanaged, elsewhere, stale, published}, testProxyOptions)
 	if len(served) != 1 || served["default"][80] != 12345 || len(served["default"]) != 1 {
 		t.Errorf("served = %v, want only default 80 -> 12345", served)
 	}
@@ -129,7 +129,7 @@ func TestServedPorts(t *testing.T) {
 	clash := ServedPorts(m, []corev1.Service{
 		groupService("default", map[int32]int32{80: 12345}),
 		groupService("internal", map[int32]int32{80: 12345}),
-	}, testOptions)
+	}, testProxyOptions)
 	if clash["default"][80] != 12345 || len(clash["internal"]) != 0 {
 		t.Errorf("one internal port served for two groups: %v", clash)
 	}

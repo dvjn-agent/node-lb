@@ -27,12 +27,16 @@ import (
 
 	"github.com/dvjn/node-lb/internal/domain"
 	"github.com/dvjn/node-lb/internal/endpoints"
+	"github.com/dvjn/node-lb/internal/proxy"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
 
-var options = gatewayapi.Options{ControllerName: gatewayapi.DefaultControllerName, Namespace: "node-lb-system"}
+var (
+	options      = gatewayapi.Options{ControllerName: gatewayapi.DefaultControllerName}
+	proxyOptions = proxy.Options{Namespace: "node-lb-system"}
+)
 
 var epoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
@@ -138,7 +142,7 @@ func scenario(t *testing.T, s gatewayapi.Snapshot) (gatewayapi.Model, gatewayapi
 	t.Helper()
 	s.GatewayClasses = []gatewayv1.GatewayClass{class()}
 	m := gatewayapi.Resolve(s, options)
-	ports, _ := gatewayapi.AllocatePorts(m, nil, options)
+	ports, _ := gatewayapi.AllocatePorts(m, nil, proxyOptions)
 	for _, g := range m.Gateways {
 		for _, l := range g.Listeners {
 			if l.Certificate != nil {

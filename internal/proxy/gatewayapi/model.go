@@ -1,10 +1,10 @@
 package gatewayapi
 
 import (
-	"net/netip"
-
 	"k8s.io/apimachinery/pkg/types"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	"github.com/dvjn/node-lb/internal/proxy"
 )
 
 // Model is the single resolution that serving and status both read.
@@ -142,16 +142,11 @@ type Rule struct {
 	Redirect *gatewayv1.HTTPRequestRedirectFilter
 	// Upstreams is empty when no backendRef has a ready endpoint; the rule
 	// then answers 500.
-	Upstreams []Upstream
+	Upstreams []proxy.Upstream
 	Weighted  bool
 }
 
 type PathMatch struct {
 	Type  gatewayv1.PathMatchType
 	Value string
-}
-
-type Upstream struct {
-	Addr   netip.AddrPort
-	Weight int
 }

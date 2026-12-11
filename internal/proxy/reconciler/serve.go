@@ -9,6 +9,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 
+	"github.com/dvjn/node-lb/internal/proxy"
 	"github.com/dvjn/node-lb/internal/proxy/caddyconfig"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi"
 )
@@ -23,6 +24,7 @@ type ServeReconciler struct {
 	Client  client.Reader
 	Loader  Loader
 	Options gatewayapi.Options
+	Proxy   proxy.Options
 	DataDir string
 }
 
@@ -32,7 +34,7 @@ func (r *ServeReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.R
 		return ctrl.Result{}, err
 	}
 	model := gatewayapi.Resolve(snapshot, r.Options)
-	config, err := caddyconfig.Render(model, gatewayapi.ServedPorts(model, snapshot.Services, r.Options), r.DataDir)
+	config, err := caddyconfig.Render(model, gatewayapi.ServedPorts(model, snapshot.Services, r.Proxy), r.DataDir)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("rendering Caddy config: %w", err)
 	}

@@ -29,7 +29,7 @@ func TestServiceName(t *testing.T) {
 
 func TestDesiredService(t *testing.T) {
 	m := twoGroups()
-	o := testOptions
+	o := testProxyOptions
 	o.LoadBalancerClass = "node-lb.dvjn.dev/lb"
 	svc := DesiredService(m.Groups[0], map[int32]int32{443: 10443, 80: 10080}, o)
 
@@ -68,7 +68,7 @@ func TestDesiredService(t *testing.T) {
 // bound record and any other foreign annotation.
 func TestMergeServiceKeepsForeignFields(t *testing.T) {
 	m := twoGroups()
-	desired := DesiredService(m.Groups[0], map[int32]int32{80: 10080}, testOptions)
+	desired := DesiredService(m.Groups[0], map[int32]int32{80: 10080}, testProxyOptions)
 
 	live := desired.DeepCopy()
 	live.ResourceVersion = "7"

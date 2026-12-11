@@ -24,11 +24,15 @@ import (
 
 	"github.com/dvjn/node-lb/internal/domain"
 	"github.com/dvjn/node-lb/internal/endpoints"
+	"github.com/dvjn/node-lb/internal/proxy"
 	"github.com/dvjn/node-lb/internal/proxy/caddyconfig"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi"
 )
 
-var options = gatewayapi.Options{ControllerName: gatewayapi.DefaultControllerName, Namespace: "node-lb-system"}
+var (
+	options      = gatewayapi.Options{ControllerName: gatewayapi.DefaultControllerName}
+	proxyOptions = proxy.Options{Namespace: "node-lb-system"}
+)
 
 type recordingLoader struct {
 	configs [][]byte
@@ -138,7 +142,7 @@ func reconcileStatus(t *testing.T, r *StatusReconciler) {
 func groupService(t *testing.T, c client.Client) *corev1.Service {
 	t.Helper()
 	var svc corev1.Service
-	if err := c.Get(context.Background(), types.NamespacedName{Namespace: options.Namespace, Name: gatewayapi.ServiceName("public")}, &svc); err != nil {
+	if err := c.Get(context.Background(), types.NamespacedName{Namespace: proxyOptions.Namespace, Name: gatewayapi.ServiceName("public")}, &svc); err != nil {
 		t.Fatalf("group Service: %v", err)
 	}
 	return &svc
@@ -147,12 +151,12 @@ func groupService(t *testing.T, c client.Client) *corev1.Service {
 func TestServeLoadsTheRenderedConfigWithoutWriting(t *testing.T) {
 	w := &writes{}
 	c := newClient(t, w, objects()...)
-	status := &StatusReconciler{Client: c, Options: options}
+	status := &StatusReconciler{Client: c, Options: options, Proxy: proxyOptions}
 	reconcileStatus(t, status)
 	w.count = 0
 
 	loader := &recordingLoader{}
-	serve := &ServeReconciler{Client: c, Loader: loader, Options: options, DataDir: "/data"}
+	serve := &ServeReconciler{Client: c, Loader: loader, Options: options, Proxy: proxyOptions, DataDir: "/data"}
 	if _, err := serve.Reconcile(context.Background(), ctrl.Request{}); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +169,7 @@ func TestServeLoadsTheRenderedConfigWithoutWriting(t *testing.T) {
 		t.Fatal(err)
 	}
 	model := gatewayapi.Resolve(snapshot, options)
-	want, err := caddyconfig.Render(model, gatewayapi.ServedPorts(model, snapshot.Services, options), "/data")
+	want, err := caddyconfig.Render(model, gatewayapi.ServedPorts(model, snapshot.Services, proxyOptions), "/data")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +188,7 @@ func TestServeDoesNotLoadAfterAFailedList(t *testing.T) {
 	for _, failing := range []client.ObjectList{&gatewayv1.HTTPRouteList{}, &discoveryv1.EndpointSliceList{}, &corev1.SecretList{}} {
 		w := &writes{failOn: func(list client.ObjectList) bool { return reflect.TypeOf(list) == reflect.TypeOf(failing) }}
 		loader := &recordingLoader{}
-		serve := &ServeReconciler{Client: newClient(t, w, objects()...), Loader: loader, Options: options, DataDir: "/data"}
+		serve := &ServeReconciler{Client: newClient(t, w, objects()...), Loader: loader, Options: options, Proxy: proxyOptions, DataDir: "/data"}
 		if _, err := serve.Reconcile(context.Background(), ctrl.Request{}); err == nil {
 			t.Errorf("%T failure: reconcile reported success", failing)
 		}
@@ -197,7 +201,7 @@ func TestServeDoesNotLoadAfterAFailedList(t *testing.T) {
 func TestStatusManagesTheGroupService(t *testing.T) {
 	w := &writes{}
 	c := newClient(t, w, objects()...)
-	r := &StatusReconciler{Client: c, Options: options}
+	r := &StatusReconciler{Client: c, Options: options, Proxy: proxyOptions}
 	reconcileStatus(t, r)
 
 	svc := groupService(t, c)
@@ -234,11 +238,11 @@ func TestStatusManagesTheGroupService(t *testing.T) {
 	}
 	reconcileStatus(t, r)
 	var gone corev1.Service
-	if err := c.Get(context.Background(), types.NamespacedName{Namespace: options.Namespace, Name: gatewayapi.ServiceName("public")}, &gone); err == nil {
+	if err := c.Get(context.Background(), types.NamespacedName{Namespace: proxyOptions.Namespace, Name: gatewayapi.ServiceName("public")}, &gone); err == nil {
 		t.Error("the group Service survived its last Gateway")
 	}
 	var unrelated corev1.Service
-	if err := c.Get(context.Background(), types.NamespacedName{Namespace: options.Namespace, Name: "unrelated"}, &unrelated); err != nil {
+	if err := c.Get(context.Background(), types.NamespacedName{Namespace: proxyOptions.Namespace, Name: "unrelated"}, &unrelated); err != nil {
 		t.Errorf("an unmanaged Service was touched: %v", err)
 	}
 }
@@ -248,7 +252,7 @@ func TestStatusManagesTheGroupService(t *testing.T) {
 func TestSecondStatusReconcileMakesNoWrites(t *testing.T) {
 	w := &writes{}
 	c := newClient(t, w, objects()...)
-	r := &StatusReconciler{Client: c, Options: options}
+	r := &StatusReconciler{Client: c, Options: options, Proxy: proxyOptions}
 	reconcileStatus(t, r)
 	if w.count == 0 {
 		t.Fatal("the first reconcile wrote nothing")
@@ -271,7 +275,7 @@ func TestSecondStatusReconcileMakesNoWrites(t *testing.T) {
 func TestStatusFollowsTheGroupServiceIngress(t *testing.T) {
 	w := &writes{}
 	c := newClient(t, w, objects()...)
-	r := &StatusReconciler{Client: c, Options: options}
+	r := &StatusReconciler{Client: c, Options: options, Proxy: proxyOptions}
 	reconcileStatus(t, r)
 
 	var g gatewayv1.Gateway

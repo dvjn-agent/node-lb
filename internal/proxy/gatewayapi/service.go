@@ -15,6 +15,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/dvjn/node-lb/internal/domain"
+	"github.com/dvjn/node-lb/internal/proxy"
 )
 
 // ServiceName derives a valid DNS-1035 label of at most 63 characters from a
@@ -38,7 +39,7 @@ func ServiceName(group string) string {
 
 // DesiredService is the Service that exposes a group's internal ports
 // through node-lb. It is nil when nothing is allocated.
-func DesiredService(group *Group, ports map[int32]int32, o Options) *corev1.Service {
+func DesiredService(group *Group, ports map[int32]int32, o proxy.Options) *corev1.Service {
 	if len(ports) == 0 {
 		return nil
 	}

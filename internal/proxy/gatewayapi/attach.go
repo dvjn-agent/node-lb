@@ -11,6 +11,7 @@ import (
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/dvjn/node-lb/internal/endpoints"
+	"github.com/dvjn/node-lb/internal/proxy"
 )
 
 func resolveRoute(route *gatewayv1.HTTPRoute, gateways map[types.NamespacedName]*Gateway, namespaceLabels map[string]map[string]string, services map[types.NamespacedName]*corev1.Service, lookup *endpoints.Lookup) *Route {
@@ -78,9 +79,13 @@ func attach(route *Route, parent *Parent, gateway *Gateway, namespaceLabels map[
 		return
 	}
 
+	var routeHostnames []string
+	for _, hostname := range route.Route.Spec.Hostnames {
+		routeHostnames = append(routeHostnames, string(hostname))
+	}
 	attached := false
 	for _, listener := range allowed {
-		hostnames := intersectHostnames(listener.Hostname, route.Route.Spec.Hostnames)
+		hostnames := proxy.IntersectHostnames(listener.Hostname, routeHostnames)
 		if len(hostnames) == 0 {
 			continue
 		}

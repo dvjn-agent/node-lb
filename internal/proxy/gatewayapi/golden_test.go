@@ -49,10 +49,10 @@ func checkGolden(t *testing.T, name string, value any) {
 func TestStatusGolden(t *testing.T) {
 	s := richSnapshot(t)
 	m := Resolve(s, testOptions)
-	ports, exhausted := AllocatePorts(m, nil, testOptions)
+	ports, exhausted := AllocatePorts(m, nil, testProxyOptions)
 	var services []corev1.Service
 	for _, group := range m.Groups {
-		if svc := DesiredService(group, ports[group.Name], testOptions); svc != nil {
+		if svc := DesiredService(group, ports[group.Name], testProxyOptions); svc != nil {
 			svc.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{IP: groupIPs[group.Name]}}
 			services = append(services, *svc)
 		}
@@ -70,7 +70,7 @@ func TestStatusGolden(t *testing.T) {
 	}
 	for _, g := range m.Gateways {
 		updated := g.Gateway.DeepCopy()
-		ApplyGatewayStatus(updated, GatewayStatus(g, GroupService(services, g.Group, testOptions), exhausted[g.Group]), now)
+		ApplyGatewayStatus(updated, GatewayStatus(g, GroupService(services, g.Group, testProxyOptions), exhausted[g.Group]), now)
 		golden.Gateways[g.Key.String()] = updated.Status
 	}
 	for _, r := range m.Routes {
@@ -84,9 +84,9 @@ func TestStatusGolden(t *testing.T) {
 // TestServicesGolden pins port allocation and the group Services, both
 // from nothing and over Services an earlier leader published.
 func TestServicesGolden(t *testing.T) {
-	o := testOptions
+	o := testProxyOptions
 	o.LoadBalancerClass = "node-lb.dvjn.dev/lb"
-	m := Resolve(richSnapshot(t), o)
+	m := Resolve(richSnapshot(t), testOptions)
 
 	fresh, freshExhausted := AllocatePorts(m, nil, o)
 	var desired []*corev1.Service

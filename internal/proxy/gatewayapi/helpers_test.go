@@ -20,9 +20,13 @@ import (
 
 	"github.com/dvjn/node-lb/internal/domain"
 	"github.com/dvjn/node-lb/internal/endpoints"
+	"github.com/dvjn/node-lb/internal/proxy"
 )
 
-var testOptions = Options{ControllerName: DefaultControllerName, Namespace: "node-lb-system"}
+var (
+	testOptions      = Options{ControllerName: DefaultControllerName}
+	testProxyOptions = proxy.Options{Namespace: "node-lb-system"}
+)
 
 var epoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 

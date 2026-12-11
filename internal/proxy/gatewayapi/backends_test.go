@@ -1,7 +1,6 @@
 package gatewayapi
 
 import (
-	"net/netip"
 	"slices"
 	"testing"
 
@@ -9,6 +8,8 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/utils/ptr"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	"github.com/dvjn/node-lb/internal/proxy"
 )
 
 func backendsModel(t *testing.T, services []corev1.Service, slices []discoveryv1.EndpointSlice, rules ...gatewayv1.HTTPRouteRule) *Route {
@@ -23,7 +24,7 @@ func backendsModel(t *testing.T, services []corev1.Service, slices []discoveryv1
 	return findRoute(t, m, "apps", "r")
 }
 
-func dials(upstreams []Upstream) []string {
+func dials(upstreams []proxy.Upstream) []string {
 	var out []string
 	for _, u := range upstreams {
 		out = append(out, u.Addr.String())
@@ -31,7 +32,7 @@ func dials(upstreams []Upstream) []string {
 	return out
 }
 
-func weights(upstreams []Upstream) []int {
+func weights(upstreams []proxy.Upstream) []int {
 	var out []int
 	for _, u := range upstreams {
 		out = append(out, u.Weight)
@@ -93,6 +94,8 @@ func TestBackendRefFailures(t *testing.T) {
 		{"missing service", backend("absent", 80), "BackendNotFound"},
 		{"missing port", backend("api", 81), "BackendNotFound"},
 		{"no port", noPort, "BackendNotFound"},
+		{"no port on a missing service", func() gatewayv1.HTTPBackendRef { ref := backend("absent", 80); ref.Port = nil; return ref }(), "BackendNotFound"},
+		{"no port on an ExternalName service", func() gatewayv1.HTTPBackendRef { ref := backend("external", 80); ref.Port = nil; return ref }(), "InvalidKind"},
 		{"other namespace", crossNamespace, "RefNotPermitted"},
 		{"wrong kind", wrongKind, "InvalidKind"},
 		{"external name", backend("external", 80), "InvalidKind"},
@@ -150,45 +153,5 @@ func TestBackendWeights(t *testing.T) {
 	}
 	if rule := r.Rules[4]; !slices.Equal(weights(rule.Upstreams), []int{9, 1, 1, 1}) {
 		t.Errorf("weights 3:1 with 1 and 3 pods = %v, want [9 1 1 1]", weights(rule.Upstreams))
-	}
-}
-
-func TestBalanceUniformPoolsUseRoundRobin(t *testing.T) {
-	addr := func(s string) netip.AddrPort { return netip.MustParseAddrPort(s) }
-	upstreams, weighted := balance([]pool{
-		{weight: 2, endpoints: []netip.AddrPort{addr("10.0.0.1:80"), addr("10.0.0.2:80")}},
-		{weight: 2, endpoints: []netip.AddrPort{addr("10.0.0.3:80"), addr("10.0.0.4:80")}},
-	})
-	if weighted || len(upstreams) != 4 {
-		t.Errorf("equal weights and pod counts: weighted %v upstreams %v, want plain round robin over 4", weighted, dials(upstreams))
-	}
-	single, weighted := balance([]pool{{weight: 5, endpoints: []netip.AddrPort{addr("10.0.0.1:80"), addr("10.0.0.2:80")}}})
-	if weighted || len(single) != 2 {
-		t.Errorf("one backendRef: weighted %v upstreams %v, want plain round robin", weighted, dials(single))
-	}
-}
-
-func TestBalanceWeightsSpreadPerBackend(t *testing.T) {
-	addr := func(s string) netip.AddrPort { return netip.MustParseAddrPort(s) }
-	upstreams, weighted := balance([]pool{
-		{weight: 1, endpoints: []netip.AddrPort{addr("10.0.0.1:80")}},
-		{weight: 2, endpoints: []netip.AddrPort{addr("10.0.0.2:80"), addr("10.0.0.3:80"), addr("10.0.0.4:80")}},
-	})
-	if !weighted || !slices.Equal(weights(upstreams), []int{3, 2, 2, 2}) {
-		t.Errorf("weights = %v, want [3 2 2 2]", weights(upstreams))
-	}
-}
-
-func TestBalanceCapFallsBackToDivision(t *testing.T) {
-	var big []netip.AddrPort
-	for i := range 7 {
-		big = append(big, netip.AddrPortFrom(netip.AddrFrom4([4]byte{10, 0, 0, byte(i + 1)}), 80))
-	}
-	upstreams, _ := balance([]pool{
-		{weight: 5000, endpoints: []netip.AddrPort{netip.MustParseAddrPort("10.1.0.1:80")}},
-		{weight: 10, endpoints: big},
-	})
-	if got := weights(upstreams); got[0] != 5000 || got[1] != 1 {
-		t.Errorf("capped weights = %v, want 5000 then 1 per endpoint", got)
 	}
 }

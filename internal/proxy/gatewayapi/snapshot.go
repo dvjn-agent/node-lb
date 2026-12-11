@@ -23,9 +23,6 @@ const (
 
 type Options struct {
 	ControllerName gatewayv1.GatewayController
-	// Namespace holds the group Services; it is the gateway pods' namespace.
-	Namespace         string
-	LoadBalancerClass string
 }
 
 // Snapshot is every object the gateway reads, listed in one reconcile.
