@@ -11,6 +11,7 @@ import (
 
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
+	"github.com/dvjn/node-lb/internal/proxy"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi"
 )
 
@@ -72,7 +73,7 @@ func Render(m gatewayapi.Model, ports gatewayapi.PortMap, dataDir string) ([]byt
 
 func renderServer(listeners []*gatewayapi.Listener, port, internal int32) *server {
 	slices.SortFunc(listeners, func(a, b *gatewayapi.Listener) int {
-		return compareHostnames(a.Hostname, b.Hostname)
+		return proxy.CompareHostnames(a.Hostname, b.Hostname)
 	})
 	srv := &server{
 		Listen:         []string{fmt.Sprintf(":%d", internal)},
@@ -138,7 +139,7 @@ func ruleRoutes(l *gatewayapi.Listener, port int32) []route {
 // specific hostname, then Exact before PathPrefix and longer prefixes first,
 // then the oldest route, then namespace/name, then rule and match order.
 func compareEntries(a, b entry) int {
-	if c := compareHostnames(a.host, b.host); c != 0 {
+	if c := proxy.CompareHostnames(a.host, b.host); c != 0 {
 		return c
 	}
 	if a.path.Type != b.path.Type {
@@ -164,21 +165,6 @@ func compareEntries(a, b entry) int {
 		cmp.Compare(a.matchIndex, b.matchIndex),
 		cmp.Compare(a.path.Value, b.path.Value),
 	)
-}
-
-// compareHostnames puts exact hostnames first, then wildcards, longer
-// first, then the empty hostname that matches everything.
-func compareHostnames(a, b string) int {
-	rank := func(host string) int {
-		switch {
-		case host == "":
-			return 2
-		case strings.HasPrefix(host, "*."):
-			return 1
-		}
-		return 0
-	}
-	return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(len(b), len(a)), cmp.Compare(a, b))
 }
 
 func hostMatcher(host string) matcher {
