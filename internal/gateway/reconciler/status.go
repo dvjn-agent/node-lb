@@ -116,5 +116,5 @@ func (r *StatusReconciler) syncServices(ctx context.Context, model gateway.Model
 }
 
 func (r *StatusReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return watchAll(ctrl.NewControllerManagedBy(mgr).Named("gateway-status")).Complete(r)
+	return watchAll(ctrl.NewControllerManagedBy(mgr).Named("proxy-status")).Complete(r)
 }

@@ -12,13 +12,13 @@ const (
 	DefaultControllerName gatewayv1.GatewayController = "node-lb.dvjn.dev/gateway"
 
 	ManagedByLabel = "app.kubernetes.io/managed-by"
-	ManagedByValue = "node-lb-gateway"
+	ManagedByValue = "node-lb-proxy"
 
 	// GatewaysAnnotation lists the member Gateways of a group Service.
 	GatewaysAnnotation = "node-lb.dvjn.dev/gateways"
 
 	PodLabel      = "app.kubernetes.io/name"
-	PodLabelValue = "node-lb-gateway"
+	PodLabelValue = "node-lb-proxy"
 )
 
 type Options struct {

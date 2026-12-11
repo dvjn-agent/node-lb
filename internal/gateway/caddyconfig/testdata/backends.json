@@ -7,7 +7,7 @@
   },
   "storage": {
     "module": "file_system",
-    "root": "/var/lib/node-lb-gateway"
+    "root": "/var/lib/node-lb-proxy"
   },
   "apps": {
     "http": {

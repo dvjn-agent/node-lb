@@ -172,7 +172,7 @@ func deployLoadBalancer() error {
 	if err := installGatewayAPI(); err != nil {
 		return err
 	}
-	for _, path := range []string{"node-lb.yaml", "gateway.yaml"} {
+	for _, path := range []string{"node-lb.yaml", "proxy.yaml"} {
 		manifest, err := renderManifest(path)
 		if err != nil {
 			return err
@@ -183,7 +183,7 @@ func deployLoadBalancer() error {
 			return err
 		}
 	}
-	for _, workload := range []string{"deployment/node-lb-controller", "daemonset/node-lb-agent", "daemonset/node-lb-gateway"} {
+	for _, workload := range []string{"deployment/node-lb-controller", "daemonset/node-lb-agent", "daemonset/node-lb-proxy"} {
 		if err := stream("kubectl", "-n", "node-lb-system", "rollout", "status",
 			workload, "--timeout="+rolloutTimeout); err != nil {
 			return err

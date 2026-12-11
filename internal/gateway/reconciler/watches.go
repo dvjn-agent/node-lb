@@ -17,7 +17,7 @@ import (
 // the complete state.
 func watchAll(b *builder.Builder) *builder.Builder {
 	enqueue := handler.EnqueueRequestsFromMapFunc(func(context.Context, client.Object) []reconcile.Request {
-		return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: "gateway"}}}
+		return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: "proxy"}}}
 	})
 	for _, object := range []client.Object{
 		&gatewayv1.GatewayClass{}, &gatewayv1.Gateway{}, &gatewayv1.HTTPRoute{},

@@ -143,7 +143,7 @@ func deleteGatewayObjects(t *testing.T, gateways, routes, secrets []string) {
 	}
 	waitFor(t, gcTimeout, "group Services to be deleted", func() (bool, string) {
 		out, err := kubectlOut("-n", gatewayNamespace, "get", "services",
-			"-l", "app.kubernetes.io/managed-by=node-lb-gateway", "-o", "name")
+			"-l", "app.kubernetes.io/managed-by=node-lb-proxy", "-o", "name")
 		if err != nil {
 			return false, err.Error()
 		}
@@ -382,7 +382,7 @@ func TestGatewayStatusAddresses(t *testing.T) {
 		return out == "node-lb.dvjn.dev/gateway True", out
 	})
 
-	service := "-l=app.kubernetes.io/managed-by=node-lb-gateway,node-lb.dvjn.dev/group=internal"
+	service := "-l=app.kubernetes.io/managed-by=node-lb-proxy,node-lb.dvjn.dev/group=internal"
 	out := kubectl(t, "-n", gatewayNamespace, "get", "services", service, "-o",
 		`jsonpath={.items[0].spec.externalTrafficPolicy} {.items[0].metadata.annotations['node-lb\.dvjn\.dev/bound']}`)
 	if fields := strings.Fields(out); len(fields) != 2 || fields[0] != "Local" || !strings.HasPrefix(fields[1], e.internalIP+"/TCP/80") {

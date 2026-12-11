@@ -44,7 +44,7 @@ func (r *ServeReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.R
 
 func (r *ServeReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return watchAll(ctrl.NewControllerManagedBy(mgr).
-		Named("gateway-serve").
+		Named("proxy-serve").
 		WithOptions(controller.Options{NeedLeaderElection: ptr.To(false)})).
 		Complete(r)
 }

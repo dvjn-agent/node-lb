@@ -1,4 +1,4 @@
-// Command gateway serves Gateway API routes through an embedded Caddy.
+// Command proxy serves Gateway API routes through an embedded Caddy.
 package main
 
 import (
@@ -31,7 +31,7 @@ const drainDelay = 5 * time.Second
 func main() {
 	controllerName := flag.String("controller-name", string(gateway.DefaultControllerName), "manage GatewayClasses whose spec.controllerName matches this value")
 	loadBalancerClass := flag.String("loadbalancer-class", "", "loadBalancerClass for the group Services; set the same value as on the node-lb controller and agents")
-	dataDir := flag.String("data-dir", "/var/lib/node-lb-gateway", "directory for Caddy's storage")
+	dataDir := flag.String("data-dir", "/var/lib/node-lb-proxy", "directory for Caddy's storage")
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseDevMode(false)))
@@ -40,7 +40,7 @@ func main() {
 	namespace := os.Getenv("POD_NAMESPACE")
 	if namespace == "" {
 		// Never guess where the group Services live.
-		logger.Error(errors.New("POD_NAMESPACE environment variable is not set"), "unable to start gateway")
+		logger.Error(errors.New("POD_NAMESPACE environment variable is not set"), "unable to start proxy")
 		os.Exit(1)
 	}
 	options := gateway.Options{
@@ -68,7 +68,7 @@ func main() {
 			},
 		},
 		LeaderElection:                true,
-		LeaderElectionID:              "gateway.node-lb.dvjn.dev",
+		LeaderElectionID:              "proxy.node-lb.dvjn.dev",
 		LeaderElectionNamespace:       namespace,
 		LeaderElectionReleaseOnCancel: true,
 		HealthProbeBindAddress:        ":8081",
@@ -100,10 +100,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	logger.Info("starting gateway", "controllerName", options.ControllerName, "namespace", namespace,
+	logger.Info("starting proxy", "controllerName", options.ControllerName, "namespace", namespace,
 		"loadBalancerClass", options.LoadBalancerClass)
 	if err := manager.Start(ctrl.SetupSignalHandler()); err != nil {
-		logger.Error(err, "gateway exited with error")
+		logger.Error(err, "proxy exited with error")
 		os.Exit(1)
 	}
 	time.Sleep(drainDelay)

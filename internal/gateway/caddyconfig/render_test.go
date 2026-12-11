@@ -223,7 +223,7 @@ func TestRenderGolden(t *testing.T) {
 	for name, snapshot := range goldenScenarios(t) {
 		t.Run(name, func(t *testing.T) {
 			m, ports := scenario(t, snapshot)
-			got, err := Render(m, ports, "/var/lib/node-lb-gateway")
+			got, err := Render(m, ports, "/var/lib/node-lb-proxy")
 			if err != nil {
 				t.Fatal(err)
 			}

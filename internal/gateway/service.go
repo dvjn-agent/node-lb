@@ -30,10 +30,10 @@ func ServiceName(group string) string {
 		}
 		return '-'
 	}, group)
-	if len(sanitized) > 50 {
-		sanitized = sanitized[:50]
+	if len(sanitized) > 48 {
+		sanitized = sanitized[:48]
 	}
-	return "gw-" + sanitized + "-" + hex.EncodeToString(sum[:4])
+	return "proxy-" + sanitized + "-" + hex.EncodeToString(sum[:4])
 }
 
 // DesiredService is the Service that exposes a group's internal ports
