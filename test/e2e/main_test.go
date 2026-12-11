@@ -169,7 +169,12 @@ func deployLoadBalancer() error {
 		return err
 	}
 
-	return install()
+	if err := install(); err != nil {
+		return err
+	}
+	var err error
+	installWithdrawals, err = notReportingWithdrawals()
+	return err
 }
 
 func installGatewayAPI() error {

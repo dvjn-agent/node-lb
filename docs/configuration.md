@@ -30,8 +30,8 @@ traffic on the local address. Both addresses must be from the same IP family.
 On one node, each local address maps to one advertised address, and each
 advertised address to one local address.
 
-The agent logs a warning when a bound local address is not on any of the node's
-interfaces, because traffic for it can never match.
+The forwarder logs a warning when a bound local address is not on any of the
+node's interfaces, because traffic for it can never match.
 
 A Node may have multiple groups:
 
@@ -46,10 +46,26 @@ lexicographically first name owns it.
 ### Node eligibility
 
 Node LB advertises a Node's addresses only while the Node is Ready, is not
-cordoned, and is not being deleted. Otherwise it
+cordoned, is not being deleted, and its forwarder reports. Otherwise it
 withdraws them from Service status and removes their rules, so clients and DNS
 that follow the status move to the remaining Nodes. Cordon a Node before
 maintenance to drain its traffic first.
+
+Each forwarder reports through a heartbeat: the Lease `forwarder-<node>` in
+`node-lb-system`, owned by its Node. It renews the Lease after every nftables
+sync that succeeds, and every 10 seconds while its last sync succeeded. When
+the controller has not seen the Lease change for 30 seconds, because the
+forwarder stopped or cannot program nftables, it withdraws the Node's
+addresses, and it advertises them again once it sees the Lease renewed. The
+withdrawn Node keeps its rules until its forwarder runs again. The controller
+times this on its own clock, so node clocks do not matter, and after it starts
+it gives every Lease the full 30 seconds to renew.
+
+A Node whose forwarder Lease the controller has never seen, such as on a fresh
+install or an upgrade from 0.2.0, keeps its addresses for 2 minutes after the
+controller starts, time for the forwarder to be pulled and to sync. After
+that, a Node with group addresses but no forwarder, for example one the
+forwarder's `nodeSelector` leaves out, is withdrawn.
 
 Remove a group with:
 
@@ -89,13 +105,13 @@ the same IP family.
 
 Node LB sets `ipMode: Proxy` on every address it publishes, so kube-proxy does
 not also program the address on every Node. Traffic to the address is handled
-only by the agent on the Node that owns it.
+only by the forwarder on the Node that owns it.
 
 ### Optional LoadBalancer class
 
 By default, Node LB manages classless LoadBalancer Services. If another
 controller also manages them, set the same class on the Node LB controller and
-agent in `deploy/node-lb.yaml`:
+forwarder in `deploy/node-lb.yaml`:
 
     args: ["-loadbalancer-class", "node-lb.dvjn.dev/loadbalancer"]
 
@@ -118,7 +134,7 @@ The controller takes:
 - `-controller-name`: the GatewayClass `spec.controllerName` to manage,
   `node-lb.dvjn.dev/gateway` by default. Set the same value on the proxy.
 
-The agent takes `-loadbalancer-class`. The proxy takes `-controller-name` and
+The forwarder takes `-loadbalancer-class`. The proxy takes `-controller-name` and
 `-data-dir`, the directory for Caddy's storage. The proxy's
 `-loadbalancer-class` is ignored and will be removed; set the class on the
 controller.

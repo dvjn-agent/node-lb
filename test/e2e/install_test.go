@@ -26,6 +26,8 @@ const (
 	groupServices  = "app.kubernetes.io/managed-by=node-lb-proxy"
 	retiredName    = "node-lb-proxy"
 	retiredLease   = "proxy.node-lb.dvjn.dev"
+	retiredAgent   = "node-lb-agent"
+	forwarderName  = "node-lb-forwarder"
 
 	installTimeout = 3 * time.Minute
 
@@ -38,6 +40,9 @@ const (
 
 // layer4Result is what installing without the Gateway API CRDs showed.
 type layer4Result struct {
+	// leases is how soon after the apply every node had a forwarder Lease.
+	leases leaseState
+
 	proxyReady        []string
 	proxyRestarts     int
 	controllerLogs    string
@@ -73,6 +78,9 @@ type upgradeResult struct {
 
 	appliedAt, recoveredAt time.Time
 	recovery               string
+
+	// leases is each node's forwarder Lease after the upgrade.
+	leases leaseState
 }
 
 var (
@@ -110,10 +118,11 @@ func install() error {
 }
 
 func installLayer4Alone() (clusterEnv, error) {
+	appliedAt := time.Now()
 	if err := applyFile("node-lb.yaml"); err != nil {
 		return clusterEnv{}, err
 	}
-	for _, workload := range []string{"deployment/node-lb-controller", "daemonset/node-lb-agent"} {
+	for _, workload := range []string{"deployment/node-lb-controller", "daemonset/node-lb-forwarder"} {
 		if err := rollout(workload); err != nil {
 			return clusterEnv{}, err
 		}
@@ -127,6 +136,9 @@ func installLayer4Alone() (clusterEnv, error) {
 		return e, err
 	}
 	envOnce.Do(func() { env = e })
+	if layer4.leases, err = awaitLeases(e, appliedAt); err != nil {
+		return e, err
+	}
 	if err := applyManifest(deploymentManifest("l4-only", "")); err != nil {
 		return e, err
 	}
@@ -211,6 +223,9 @@ func installPrevious(e clusterEnv, r *upgradeResult) error {
 			return err
 		}
 	}
+	if err := removeForwarder(); err != nil {
+		return err
+	}
 
 	for _, manifest := range []string{
 		deploymentManifest("up-web", ""),
@@ -258,19 +273,23 @@ func upgradeToCurrent(e clusterEnv, r *upgradeResult) error {
 		err = awaitRecovery(r, e)
 	}
 	if err == nil {
-		for _, workload := range []string{"deployment/node-lb-controller", "daemonset/node-lb-agent", "daemonset/node-lb-proxy"} {
+		for _, workload := range []string{"deployment/node-lb-controller", "daemonset/node-lb-forwarder", "daemonset/node-lb-proxy"} {
 			if err = rollout(workload); err != nil {
 				break
 			}
 		}
 	}
 	if err == nil {
-		err = poll(installTimeout, "the 0.2.0 proxy lease and Role to be retired", func() (bool, string) {
+		err = poll(installTimeout, "the 0.2.0 agent, proxy lease and Role to be retired", func() (bool, string) {
 			out, err := kubectlOut("-n", gatewayNamespace, "get", "lease/"+retiredLease, "role/"+retiredName, "rolebinding/"+retiredName,
+				"daemonset/"+retiredAgent, "serviceaccount/"+retiredAgent, "clusterrole/"+retiredAgent, "clusterrolebinding/"+retiredAgent,
 				"--ignore-not-found", "-o", "name")
 			r.leftovers, r.leftoversChecked = out, err == nil
 			return err == nil && out == "", out
 		})
+	}
+	if err == nil {
+		r.leases, err = awaitLeases(e, r.appliedAt)
 	}
 	if err == nil {
 		time.Sleep(settleDuration)
@@ -303,7 +322,7 @@ func applyCurrent() error {
 	if err := applyFile("node-lb.yaml"); err != nil {
 		return err
 	}
-	for _, workload := range []string{"deployment/node-lb-controller", "daemonset/node-lb-agent", "daemonset/node-lb-proxy"} {
+	for _, workload := range []string{"deployment/node-lb-controller", "daemonset/node-lb-forwarder", "daemonset/node-lb-proxy"} {
 		if err := rollout(workload); err != nil {
 			return err
 		}
@@ -538,6 +557,10 @@ func TestUpgradeFromPreviousRelease(t *testing.T) {
 	if !upgrade.leftoversChecked || upgrade.leftovers != "" {
 		t.Errorf("0.2.0 leftovers remain: %q", upgrade.leftovers)
 	}
+	t.Logf("every node had a fresh forwarder Lease %s after the apply: %s", upgrade.leases.took.Round(time.Second), upgrade.leases.detail)
+	if upgrade.leases.took > leaseGrace {
+		t.Errorf("the forwarder Leases took %s after the upgrade, longer than the %s grace", upgrade.leases.took.Round(time.Second), leaseGrace)
+	}
 }
 
 // selfReviews are what every authenticated user may create.
@@ -574,6 +597,10 @@ func TestPruningUpgradeRecovers(t *testing.T) {
 	}
 	if !r.leftoversChecked || r.leftovers != "" {
 		t.Errorf("0.2.0 leftovers remain: %q", r.leftovers)
+	}
+	t.Logf("every node had a fresh forwarder Lease %s after the apply: %s", r.leases.took.Round(time.Second), r.leases.detail)
+	if r.leases.took > leaseGrace {
+		t.Errorf("the forwarder Leases took %s after the upgrade, longer than the %s grace", r.leases.took.Round(time.Second), leaseGrace)
 	}
 }
 

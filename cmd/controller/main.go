@@ -10,7 +10,9 @@ import (
 	"os"
 	"strings"
 
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/discovery"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -24,6 +26,7 @@ import (
 
 	"github.com/dvjn/node-lb/internal/controller/gateway"
 	"github.com/dvjn/node-lb/internal/controller/service"
+	"github.com/dvjn/node-lb/internal/domain"
 	"github.com/dvjn/node-lb/internal/proxy"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi/cluster"
@@ -38,14 +41,14 @@ type config struct {
 	loadBalancerClass string
 	gatewayAPI        string
 	controllerName    string
-	// namespace is the controller's own; it holds the leases and the group
-	// Services.
+	// namespace is the controller's own; it holds the leases, the forwarder
+	// Leases and the group Services.
 	namespace string
 }
 
 func main() {
 	var c config
-	flag.StringVar(&c.loadBalancerClass, "loadbalancer-class", "", "manage Services whose spec.loadBalancerClass matches this value; empty manages classless LoadBalancer Services. Configure the same value on the controller and all agents; the group Services get it too")
+	flag.StringVar(&c.loadBalancerClass, "loadbalancer-class", "", "manage Services whose spec.loadBalancerClass matches this value; empty manages classless LoadBalancer Services. Configure the same value on the controller and all forwarders; the group Services get it too")
 	flag.StringVar(&c.gatewayAPI, "gateway-api", gatewayAPIAuto, "auto runs the Gateway API part once its CRDs are installed; false never runs it")
 	flag.StringVar(&c.controllerName, "controller-name", string(gatewayapi.DefaultControllerName), "manage GatewayClasses whose spec.controllerName matches this value; set the same value on the proxy")
 	flag.Parse()
@@ -127,31 +130,34 @@ func newScheme(layer7 bool) (*runtime.Scheme, error) {
 	return scheme, nil
 }
 
-// cacheOptions leaves layer 4's caches as they are; only Secrets, which
-// layer 7 adds, are filtered and stripped.
-func cacheOptions(layer7 bool) cache.Options {
-	if !layer7 {
-		return cache.Options{}
+// cacheOptions holds only the forwarder Leases in the namespace and, with
+// layer 7, filters and strips Secrets.
+func cacheOptions(namespace string, layer7 bool) cache.Options {
+	byObject := map[client.Object]cache.ByObject{&coordinationv1.Lease{}: {
+		Namespaces: map[string]cache.Config{namespace: {}},
+		Label:      labels.SelectorFromSet(labels.Set{domain.ForwarderLeaseLabel: domain.ForwarderLeaseLabelValue}),
+	}}
+	if layer7 {
+		byObject[&corev1.Secret{}] = cluster.SecretCache()
 	}
-	return cache.Options{ByObject: map[client.Object]cache.ByObject{&corev1.Secret{}: cluster.SecretCache()}}
+	return cache.Options{ByObject: byObject}
 }
 
 func managerOptions(c config, layer7 bool) (ctrl.Options, error) {
+	if c.namespace == "" {
+		// Never guess where the forwarder Leases live.
+		return ctrl.Options{}, errors.New("POD_NAMESPACE environment variable is not set")
+	}
 	scheme, err := newScheme(layer7)
 	if err != nil {
 		return ctrl.Options{}, err
 	}
-	// Keep in-cluster leader-election RBAC namespaced.
-	leaseNamespace := c.namespace
-	if leaseNamespace == "" {
-		leaseNamespace = "kube-system"
-	}
 	return ctrl.Options{
 		Scheme:                  scheme,
-		Cache:                   cacheOptions(layer7),
+		Cache:                   cacheOptions(c.namespace, layer7),
 		LeaderElection:          true,
 		LeaderElectionID:        "node-lb.dvjn.dev",
-		LeaderElectionNamespace: leaseNamespace,
+		LeaderElectionNamespace: c.namespace,
 		// main exits as soon as the manager stops, so a successor, such as
 		// the restart into layer 7, need not wait out the lease.
 		LeaderElectionReleaseOnCancel: true,
@@ -160,17 +166,24 @@ func managerOptions(c config, layer7 bool) (ctrl.Options, error) {
 	}, nil
 }
 
-// setup registers layer 4 always, and either the Gateway API part or a
-// watcher that restarts the controller once the CRDs appear.
+// setup registers layer 4 and the 0.2.0 agent's retirement always, and
+// either the Gateway API part or a watcher that restarts the controller once
+// the CRDs appear.
 func setup(mgr ctrl.Manager, c config, layer7 bool, installed func() (bool, error), restart func()) error {
 	logger := ctrl.Log.WithName("setup")
+	leases := &service.ForwarderLeases{Namespace: c.namespace}
 	services := &service.Reconciler{
 		Client:            mgr.GetClient(),
 		Recorder:          mgr.GetEventRecorderFor("node-lb-controller"),
 		LoadBalancerClass: c.loadBalancerClass,
+		Leases:            leases,
 	}
 	if err := services.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("setting up the service reconciler: %w", err)
+	}
+	retire := &service.RetireAgent{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Namespace: c.namespace, Leases: leases}
+	if err := mgr.Add(retire); err != nil {
+		return fmt.Errorf("setting up the 0.2.0 agent's retirement: %w", err)
 	}
 
 	if !layer7 {
@@ -186,10 +199,6 @@ func setup(mgr ctrl.Manager, c config, layer7 bool, installed func() (bool, erro
 		}})
 	}
 
-	if c.namespace == "" {
-		// Never guess where the group Services live.
-		return errors.New("POD_NAMESPACE environment variable is not set")
-	}
 	gatewayAPI := &gateway.Reconciler{
 		Client:    mgr.GetClient(),
 		Options:   gatewayapi.Options{ControllerName: gatewayv1.GatewayController(c.controllerName)},

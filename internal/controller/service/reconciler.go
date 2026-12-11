@@ -3,13 +3,16 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/netip"
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -33,16 +36,35 @@ type Reconciler struct {
 	client.Client
 	Recorder record.EventRecorder
 
-	// LoadBalancerClass must match every agent.
+	// LoadBalancerClass must match every forwarder.
 	LoadBalancerClass string
+
+	// Leases observes the forwarder Leases; nil observes none.
+	Leases *ForwarderLeases
+
+	now func() time.Time
+	// started is the first Reconcile, after leadership and cache sync; the
+	// grace for missing forwarder Leases runs from it.
+	started time.Time
 
 	// Event fingerprints prevent repeated warnings for unchanged state.
 	lastNodeWarnings  map[string]string
 	lastServiceEvents map[types.NamespacedName]string
 }
 
-func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result, error) {
+func (r *Reconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
+	if r.now == nil {
+		r.now = time.Now
+	}
+	now := r.now()
+	if r.Leases == nil {
+		r.Leases = &ForwarderLeases{}
+	}
+	if r.started.IsZero() {
+		r.started = now
+		r.Leases.Restart(now)
+	}
 	if r.lastNodeWarnings == nil {
 		r.lastNodeWarnings = map[string]string{}
 	}
@@ -79,11 +101,22 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result
 	var groups []domain.NodeGroups
 	skippedByNode := map[string][]domain.SkippedAddress{}
 	withdrawnByNode := map[string]string{}
+	var recheckAt time.Time
 	for i := range nodeList.Items {
 		node := &nodeList.Items[i]
 		parsed, skipped := domain.ParseNodeGroups(node.Name, node.Annotations)
 		skippedByNode[node.Name] = skipped
-		if eligible, reason := domain.NodeEligible(node); !eligible {
+		eligible, reason := domain.NodeEligible(node)
+		if eligible {
+			reporting, changesAt := r.Leases.Reporting(node.Name, r.started, now)
+			switch {
+			case !reporting:
+				eligible, reason = false, domain.NotReporting
+			case len(parsed.Groups) > 0 && (recheckAt.IsZero() || changesAt.Before(recheckAt)):
+				recheckAt = changesAt
+			}
+		}
+		if !eligible {
 			if len(parsed.Groups) > 0 {
 				withdrawnByNode[node.Name] = reason
 			}
@@ -160,6 +193,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result
 		}
 	}
 
+	if request == heartbeatRequest && !recheckAt.IsZero() {
+		return ctrl.Result{RequeueAfter: recheckAt.Sub(now)}, nil
+	}
 	return ctrl.Result{}, nil
 }
 
@@ -283,12 +319,16 @@ func boundAnnotationValue(service *corev1.Service, addresses []netip.Addr) strin
 }
 
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if r.Leases == nil {
+		return errors.New("the service reconciler needs the forwarder Leases")
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("service").
 		For(&corev1.Service{}, builder.WithPredicates(LoadBalancerServicePredicate())).
 		Watches(&corev1.Node{}, handler.EnqueueRequestsFromMapFunc(r.mapNodeToServices),
 			builder.WithPredicates(NodeChangePredicate())).
 		Watches(&discoveryv1.EndpointSlice{}, handler.EnqueueRequestsFromMapFunc(r.mapSliceToService)).
+		Watches(&coordinationv1.Lease{}, r.Leases.Handler()).
 		Complete(r)
 }
 
@@ -337,12 +377,14 @@ func readyStatus(node *corev1.Node) corev1.ConditionStatus {
 	return ""
 }
 
+// mapNodeToServices also queues the heartbeat request, so the grace for
+// forwarder Leases that never appear is timed from the start.
 func (r *Reconciler) mapNodeToServices(ctx context.Context, _ client.Object) []reconcile.Request {
+	requests := []reconcile.Request{heartbeatRequest}
 	var serviceList corev1.ServiceList
 	if err := r.List(ctx, &serviceList); err != nil {
-		return nil
+		return requests
 	}
-	var requests []reconcile.Request
 	for i := range serviceList.Items {
 		service := &serviceList.Items[i]
 		if service.Spec.Type != corev1.ServiceTypeLoadBalancer {
@@ -370,7 +412,7 @@ func (r *Reconciler) mapSliceToService(ctx context.Context, object client.Object
 }
 
 // ingressFor sets ipMode Proxy so kube-proxy leaves these addresses to the
-// agents instead of programming them on every node.
+// forwarders instead of programming them on every node.
 func ingressFor(addresses []netip.Addr) []corev1.LoadBalancerIngress {
 	var ingress []corev1.LoadBalancerIngress
 	for _, address := range addresses {

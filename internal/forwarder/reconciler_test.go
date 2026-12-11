@@ -1,7 +1,8 @@
-package agent
+package forwarder
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"strings"
 	"testing"
@@ -172,7 +173,7 @@ func TestBindingsForOtherNodesAreExcluded(t *testing.T) {
 	}
 }
 
-func TestBoundAnnotationDrivesOwnershipInAgent(t *testing.T) {
+func TestBoundAnnotationDrivesOwnershipInForwarder(t *testing.T) {
 	incumbent := lbService("incumbent", "203.0.113.141")
 	incumbent.CreationTimestamp = metav1.NewTime(time.Unix(2000, 0))
 	incumbent.UID = "uid-incumbent"
@@ -285,5 +286,28 @@ func TestMissingLocalAddresses(t *testing.T) {
 	want := []string{"10.0.0.99", "100.64.0.3"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("missing = %v, want %v", got, want)
+	}
+}
+
+type failingNFT struct{}
+
+func (failingNFT) Sync(context.Context, []domain.Binding) error { return errors.New("nft failed") }
+
+func TestReconcileReportsEverySyncToTheHeartbeat(t *testing.T) {
+	heartbeat := &Heartbeat{}
+	reconciler := newReconciler(t, &recordingNFT{}, dualAddressNode())
+	reconciler.Heartbeat = heartbeat
+
+	runReconcile(t, reconciler)
+	if !heartbeat.synced {
+		t.Fatal("a successful sync left the heartbeat stopped")
+	}
+
+	reconciler.NFT = failingNFT{}
+	if _, err := reconciler.Reconcile(context.Background(), ctrl.Request{}); err == nil {
+		t.Fatal("a failed sync reconciled without error")
+	}
+	if heartbeat.synced {
+		t.Fatal("a failed sync left the heartbeat renewing")
 	}
 }

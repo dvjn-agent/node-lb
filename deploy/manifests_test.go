@@ -11,6 +11,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/yaml"
@@ -20,7 +21,10 @@ import (
 	"github.com/dvjn/node-lb/internal/proxy/caddyconfig"
 )
 
-const proxyAccount = "node-lb-proxy"
+const (
+	proxyAccount     = "node-lb-proxy"
+	forwarderAccount = "node-lb-forwarder"
+)
 
 // objects decodes node-lb.yaml with the built-in types only, so a document
 // whose kind needs a CRD fails here.
@@ -104,14 +108,69 @@ func TestProxyIsReadOnly(t *testing.T) {
 
 // Invariant: the controller deletes only the named 0.2.0 leftovers.
 func TestControllerDeletesOnlyNamedLeftovers(t *testing.T) {
-	for _, role := range find(objects(t), func(*rbacv1.Role) bool { return true }) {
-		for _, rule := range role.Rules {
+	leftovers := []string{"leases", "roles", "rolebindings", "daemonsets", "serviceaccounts", "clusterroles", "clusterrolebindings"}
+	objs := objects(t)
+	check := func(kind, name string, rules []rbacv1.PolicyRule) {
+		for _, rule := range rules {
 			deletes := slices.Contains(rule.Verbs, "delete")
-			leftovers := slices.ContainsFunc(rule.Resources, func(r string) bool { return r == "leases" || r == "roles" || r == "rolebindings" })
-			if deletes && leftovers && len(rule.ResourceNames) == 0 {
-				t.Errorf("Role %s may delete any of %v", role.Name, rule.Resources)
+			named := slices.ContainsFunc(rule.Resources, func(r string) bool { return slices.Contains(leftovers, r) })
+			if deletes && named && len(rule.ResourceNames) == 0 {
+				t.Errorf("%s %s may delete any of %v", kind, name, rule.Resources)
 			}
 		}
+	}
+	for _, role := range find(objs, func(*rbacv1.Role) bool { return true }) {
+		check("Role", role.Name, role.Rules)
+	}
+	for _, role := range find(objs, func(*rbacv1.ClusterRole) bool { return true }) {
+		check("ClusterRole", role.Name, role.Rules)
+	}
+}
+
+// Invariant: the forwarder writes only Leases in its own namespace and
+// reads everything else, and a rollout surges so the node keeps reporting.
+func TestForwarderWritesOnlyLeases(t *testing.T) {
+	objs := objects(t)
+	bound := func(subjects []rbacv1.Subject) bool {
+		return slices.ContainsFunc(subjects, func(s rbacv1.Subject) bool {
+			return s.Kind == rbacv1.ServiceAccountKind && s.Name == forwarderAccount
+		})
+	}
+	var rules []rbacv1.PolicyRule
+	for _, binding := range find(objs, func(b *rbacv1.ClusterRoleBinding) bool { return bound(b.Subjects) }) {
+		for _, role := range find(objs, func(r *rbacv1.ClusterRole) bool { return r.Name == binding.RoleRef.Name }) {
+			for _, rule := range role.Rules {
+				for _, verb := range rule.Verbs {
+					if verb != "get" && verb != "list" && verb != "watch" {
+						t.Errorf("the forwarder may %s %v cluster-wide", verb, rule.Resources)
+					}
+				}
+			}
+		}
+	}
+	for _, binding := range find(objs, func(b *rbacv1.RoleBinding) bool { return bound(b.Subjects) }) {
+		for _, role := range find(objs, func(r *rbacv1.Role) bool { return r.Name == binding.RoleRef.Name && r.Namespace == binding.Namespace }) {
+			rules = append(rules, role.Rules...)
+		}
+	}
+	if len(rules) != 1 || !slices.Equal(rules[0].Resources, []string{"leases"}) ||
+		!slices.Equal(rules[0].APIGroups, []string{"coordination.k8s.io"}) {
+		t.Errorf("the forwarder's namespaced rules = %+v, want Lease writes only", rules)
+	}
+
+	daemonSets := find(objs, func(d *appsv1.DaemonSet) bool { return d.Name == forwarderAccount })
+	if len(daemonSets) != 1 {
+		t.Fatal("DaemonSet node-lb-forwarder is missing")
+	}
+	if rolling := daemonSets[0].Spec.UpdateStrategy.RollingUpdate; rolling == nil || rolling.MaxSurge == nil ||
+		rolling.MaxSurge.IntValue() != 1 || rolling.MaxUnavailable == nil || rolling.MaxUnavailable.IntValue() != 0 {
+		t.Errorf("forwarder rollout = %+v, want maxSurge 1 and maxUnavailable 0", daemonSets[0].Spec.UpdateStrategy)
+	}
+	container := daemonSets[0].Spec.Template.Spec.Containers[0]
+	if !slices.ContainsFunc(container.Env, func(e corev1.EnvVar) bool {
+		return e.Name == "POD_NAMESPACE" && e.ValueFrom != nil && e.ValueFrom.FieldRef != nil && e.ValueFrom.FieldRef.FieldPath == "metadata.namespace"
+	}) {
+		t.Error("the forwarder is not told its namespace")
 	}
 }
 
