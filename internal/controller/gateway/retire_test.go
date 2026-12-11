@@ -163,7 +163,7 @@ func TestRetireCleansUpRBACWithoutALease(t *testing.T) {
 	}
 }
 
-func TestRetireLeaseWaitsUntilStale(t *testing.T) {
+func TestRetireProxyLeaderWaitsUntilStale(t *testing.T) {
 	var deleted []deletion
 	c := retireClient(t, &deleted, retiredObjects(lease(2*time.Second, 15))...)
 	clock := leaseNow

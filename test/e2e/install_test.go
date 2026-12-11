@@ -32,6 +32,7 @@ const (
 	// recoveryTimeout bounds the layer 7 interruption of an upgrade by a
 	// tool that prunes what the new manifest no longer holds.
 	recoveryTimeout = 2 * time.Minute
+	recoveryBound   = 60 * time.Second
 	applySet        = "node-lb-e2e"
 )
 
@@ -563,6 +564,9 @@ func TestPruningUpgradeRecovers(t *testing.T) {
 	t.Logf("recovered %s after the pruning apply; %d of %d requests failed over %s; group Service UID changed: %v",
 		r.recoveredAt.Sub(r.appliedAt).Round(100*time.Millisecond), len(r.failures), r.probes,
 		interruption.Round(100*time.Millisecond), r.before.UID != r.after.UID)
+	if took := r.recoveredAt.Sub(r.appliedAt); took > recoveryBound {
+		t.Errorf("layer 7 came back %s after the pruning apply, want within %s", took.Round(100*time.Millisecond), recoveryBound)
+	}
 	for _, failure := range r.failures {
 		if failure.at.After(r.recoveredAt) {
 			t.Errorf("request failed after recovery, at %s: %s", failure.at.Format(time.RFC3339Nano), failure.err)
