@@ -19,7 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	"github.com/dvjn/node-lb/internal/controller"
+	"github.com/dvjn/node-lb/internal/controller/service"
 	"github.com/dvjn/node-lb/internal/domain"
 	"github.com/dvjn/node-lb/internal/endpoints"
 	"github.com/dvjn/node-lb/internal/nft"
@@ -146,7 +146,7 @@ func NodeBindings(services []*corev1.Service, nodes []corev1.Node, slices []disc
 
 	programmable := map[types.NamespacedName]map[netip.Addr]bool{}
 	for _, service := range candidates {
-		bound, isOurs := controller.BoundAddresses(service)
+		bound, isOurs := domain.BoundAddresses(service)
 		if !isOurs {
 			continue
 		}
@@ -164,7 +164,7 @@ func NodeBindings(services []*corev1.Service, nodes []corev1.Node, slices []disc
 		programmable[name] = addresses
 	}
 
-	owners, _ := controller.ExistingOwners(candidates)
+	owners, _ := domain.ExistingOwners(candidates)
 	lookup := endpoints.NewLookup(candidates, slices)
 	desired := domain.ComputeDesired(candidates, groups, lookup, owners)
 
@@ -184,9 +184,9 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("agent").
-		For(&corev1.Service{}, builder.WithPredicates(controller.LoadBalancerServicePredicate())).
+		For(&corev1.Service{}, builder.WithPredicates(service.LoadBalancerServicePredicate())).
 		Watches(&corev1.Node{}, handler.EnqueueRequestsFromMapFunc(enqueueSelf),
-			builder.WithPredicates(controller.NodeChangePredicate())).
+			builder.WithPredicates(service.NodeChangePredicate())).
 		Watches(&discoveryv1.EndpointSlice{}, handler.EnqueueRequestsFromMapFunc(enqueueSelf)).
 		Complete(r)
 }

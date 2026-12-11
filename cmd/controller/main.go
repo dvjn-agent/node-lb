@@ -22,8 +22,8 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	"github.com/dvjn/node-lb/internal/controller"
 	"github.com/dvjn/node-lb/internal/controller/gateway"
+	"github.com/dvjn/node-lb/internal/controller/service"
 	"github.com/dvjn/node-lb/internal/proxy"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi/cluster"
@@ -164,7 +164,7 @@ func managerOptions(c config, layer7 bool) (ctrl.Options, error) {
 // watcher that restarts the controller once the CRDs appear.
 func setup(mgr ctrl.Manager, c config, layer7 bool, installed func() (bool, error), restart func()) error {
 	logger := ctrl.Log.WithName("setup")
-	services := &controller.ServiceReconciler{
+	services := &service.Reconciler{
 		Client:            mgr.GetClient(),
 		Recorder:          mgr.GetEventRecorderFor("node-lb-controller"),
 		LoadBalancerClass: c.loadBalancerClass,

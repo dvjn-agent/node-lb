@@ -1,4 +1,4 @@
-package controller
+package service
 
 import (
 	"context"
@@ -76,24 +76,24 @@ func readySlice(serviceName string) *discoveryv1.EndpointSlice {
 	}
 }
 
-func newReconciler(t *testing.T, recorder record.EventRecorder, objects ...client.Object) *ServiceReconciler {
+func newReconciler(t *testing.T, recorder record.EventRecorder, objects ...client.Object) *Reconciler {
 	t.Helper()
 	fakeClient := fake.NewClientBuilder().
 		WithScheme(newScheme(t)).
 		WithObjects(objects...).
 		WithStatusSubresource(&corev1.Service{}).
 		Build()
-	return &ServiceReconciler{Client: fakeClient, Recorder: recorder}
+	return &Reconciler{Client: fakeClient, Recorder: recorder}
 }
 
-func runReconcile(t *testing.T, reconciler *ServiceReconciler) {
+func runReconcile(t *testing.T, reconciler *Reconciler) {
 	t.Helper()
 	if _, err := reconciler.Reconcile(context.Background(), ctrl.Request{}); err != nil {
 		t.Fatalf("Reconcile: %v", err)
 	}
 }
 
-func serviceIngress(t *testing.T, reconciler *ServiceReconciler, name string) []string {
+func serviceIngress(t *testing.T, reconciler *Reconciler, name string) []string {
 	t.Helper()
 	var service corev1.Service
 	if err := reconciler.Get(context.Background(), types.NamespacedName{Namespace: "default", Name: name}, &service); err != nil {
@@ -118,7 +118,7 @@ func drainEvents(recorder *record.FakeRecorder) []string {
 	}
 }
 
-func serviceObject(t *testing.T, reconciler *ServiceReconciler, name string) *corev1.Service {
+func serviceObject(t *testing.T, reconciler *Reconciler, name string) *corev1.Service {
 	t.Helper()
 	var service corev1.Service
 	if err := reconciler.Get(context.Background(), types.NamespacedName{Namespace: "default", Name: name}, &service); err != nil {
@@ -254,50 +254,6 @@ func TestForeignStatusIsLeftUntouchedWhenInert(t *testing.T) {
 
 	if got := serviceIngress(t, reconciler, "web"); len(got) != 1 || got[0] != "198.51.100.9" {
 		t.Fatalf("foreign ingress = %v, want [198.51.100.9] untouched", got)
-	}
-}
-
-func TestExistingOwnersComeFromBoundAnnotationOnly(t *testing.T) {
-	service := lbService("web", time.Unix(1000, 0), "uid-web")
-	service.Spec.Ports = append(service.Spec.Ports, corev1.ServicePort{Port: 8080, Protocol: corev1.ProtocolTCP})
-	service.Annotations = map[string]string{domain.BoundAnnotation: "203.0.113.141/TCP/443"}
-	service.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{IP: "203.0.113.141"}}
-
-	owners, conflicts := ExistingOwners([]*corev1.Service{service})
-
-	if len(conflicts) != 0 {
-		t.Fatalf("conflicts = %v, want none", conflicts)
-	}
-	if len(owners) != 1 {
-		t.Fatalf("owners = %v, want exactly the annotated key", owners)
-	}
-	for key := range owners {
-		if key.Port != 443 {
-			t.Fatalf("owned port = %d, want 443", key.Port)
-		}
-	}
-}
-
-func TestBoundAnnotationConflictPrefersOlderService(t *testing.T) {
-	older := lbService("older", time.Unix(1000, 0), "uid-older")
-	older.Annotations = map[string]string{domain.BoundAnnotation: "203.0.113.141/TCP/443"}
-	younger := lbService("younger", time.Unix(2000, 0), "uid-younger")
-	younger.Annotations = map[string]string{domain.BoundAnnotation: "203.0.113.141/TCP/443"}
-
-	owners, conflicts := ExistingOwners([]*corev1.Service{younger, older})
-
-	olderName := types.NamespacedName{Namespace: "default", Name: "older"}
-	youngerName := types.NamespacedName{Namespace: "default", Name: "younger"}
-	if len(owners) != 1 {
-		t.Fatalf("owners = %v, want one", owners)
-	}
-	for _, owner := range owners {
-		if owner != olderName {
-			t.Fatalf("owner = %v, want %v", owner, olderName)
-		}
-	}
-	if len(conflicts) != 1 || conflicts[0].Dropped != youngerName || conflicts[0].Kept != olderName {
-		t.Fatalf("conflicts = %v, want younger dropped in favor of older", conflicts)
 	}
 }
 

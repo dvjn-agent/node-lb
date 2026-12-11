@@ -1,5 +1,5 @@
-// Package controller arbitrates address claims and writes Service state.
-package controller
+// Package service arbitrates address claims and writes Service state.
+package service
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"net/netip"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -29,8 +28,8 @@ import (
 	"github.com/dvjn/node-lb/internal/endpoints"
 )
 
-// ServiceReconciler computes all bindings because ownership is global.
-type ServiceReconciler struct {
+// Reconciler computes all bindings because ownership is global.
+type Reconciler struct {
 	client.Client
 	Recorder record.EventRecorder
 
@@ -42,13 +41,7 @@ type ServiceReconciler struct {
 	lastServiceEvents map[types.NamespacedName]string
 }
 
-type OwnershipConflict struct {
-	Key     domain.PortKey
-	Kept    types.NamespacedName
-	Dropped types.NamespacedName
-}
-
-func (r *ServiceReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result, error) {
+func (r *Reconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 	if r.lastNodeWarnings == nil {
 		r.lastNodeWarnings = map[string]string{}
@@ -99,7 +92,7 @@ func (r *ServiceReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl
 		groups = append(groups, parsed)
 	}
 
-	owners, ownershipConflicts := ExistingOwners(candidates)
+	owners, ownershipConflicts := domain.ExistingOwners(candidates)
 	lookup := endpoints.NewLookup(candidates, sliceList.Items)
 	desired := domain.ComputeDesired(candidates, groups, lookup, owners)
 
@@ -109,7 +102,7 @@ func (r *ServiceReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl
 	for _, loss := range desired.Losses {
 		lossesByService[loss.Claim.Service] = append(lossesByService[loss.Claim.Service], loss)
 	}
-	ownershipByService := map[types.NamespacedName][]OwnershipConflict{}
+	ownershipByService := map[types.NamespacedName][]domain.OwnershipConflict{}
 	for _, conflict := range ownershipConflicts {
 		ownershipByService[conflict.Dropped] = append(ownershipByService[conflict.Dropped], conflict)
 	}
@@ -170,7 +163,7 @@ func (r *ServiceReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl
 	return ctrl.Result{}, nil
 }
 
-func (r *ServiceReconciler) emitNodeWarnings(nodeList *corev1.NodeList, skippedByNode map[string][]domain.SkippedAddress, withdrawnByNode map[string]string, duplicates []domain.DuplicateAddress) {
+func (r *Reconciler) emitNodeWarnings(nodeList *corev1.NodeList, skippedByNode map[string][]domain.SkippedAddress, withdrawnByNode map[string]string, duplicates []domain.DuplicateAddress) {
 	liveNodes := map[string]bool{}
 	for i := range nodeList.Items {
 		node := &nodeList.Items[i]
@@ -221,7 +214,7 @@ func (r *ServiceReconciler) emitNodeWarnings(nodeList *corev1.NodeList, skippedB
 	}
 }
 
-func (r *ServiceReconciler) emitServiceEvents(service *corev1.Service, name types.NamespacedName, losses []domain.ConflictLoss, ownershipConflicts []OwnershipConflict, pendingReason string) {
+func (r *Reconciler) emitServiceEvents(service *corev1.Service, name types.NamespacedName, losses []domain.ConflictLoss, ownershipConflicts []domain.OwnershipConflict, pendingReason string) {
 	var messages []string
 	for _, loss := range losses {
 		messages = append(messages, fmt.Sprintf("%s is held by Service %s", portKeyString(loss.Claim.Key), loss.Owner))
@@ -258,21 +251,8 @@ func statusIsOurs(service *corev1.Service) bool {
 	return bound
 }
 
-// BoundAddresses returns recorded addresses and whether ownership exists.
-func BoundAddresses(service *corev1.Service) (map[netip.Addr]bool, bool) {
-	value, present := service.Annotations[domain.BoundAnnotation]
-	if !present {
-		return nil, false
-	}
-	addresses := map[netip.Addr]bool{}
-	for _, key := range parseBoundKeys(value) {
-		addresses[key.Addr] = true
-	}
-	return addresses, true
-}
-
 // release clears status before its ownership record.
-func (r *ServiceReconciler) release(ctx context.Context, service *corev1.Service) error {
+func (r *Reconciler) release(ctx context.Context, service *corev1.Service) error {
 	name := types.NamespacedName{Namespace: service.Namespace, Name: service.Name}
 	if len(service.Status.LoadBalancer.Ingress) > 0 {
 		service.Status.LoadBalancer.Ingress = nil
@@ -285,31 +265,6 @@ func (r *ServiceReconciler) release(ctx context.Context, service *corev1.Service
 		return fmt.Errorf("clearing bound annotation of %s: %w", name, err)
 	}
 	return nil
-}
-
-// ExistingOwners restores deterministic ownership from bound annotations.
-func ExistingOwners(services []*corev1.Service) (map[domain.PortKey]types.NamespacedName, []OwnershipConflict) {
-	sorted := append([]*corev1.Service(nil), services...)
-	sort.Slice(sorted, func(i, j int) bool {
-		if !sorted[i].CreationTimestamp.Equal(&sorted[j].CreationTimestamp) {
-			return sorted[i].CreationTimestamp.Before(&sorted[j].CreationTimestamp)
-		}
-		return sorted[i].UID < sorted[j].UID
-	})
-
-	owners := map[domain.PortKey]types.NamespacedName{}
-	var conflicts []OwnershipConflict
-	for _, service := range sorted {
-		name := types.NamespacedName{Namespace: service.Namespace, Name: service.Name}
-		for _, key := range parseBoundKeys(service.Annotations[domain.BoundAnnotation]) {
-			if owner, held := owners[key]; held {
-				conflicts = append(conflicts, OwnershipConflict{Key: key, Kept: owner, Dropped: name})
-				continue
-			}
-			owners[key] = name
-		}
-	}
-	return owners, conflicts
 }
 
 func boundAnnotationValue(service *corev1.Service, addresses []netip.Addr) string {
@@ -327,32 +282,7 @@ func boundAnnotationValue(service *corev1.Service, addresses []netip.Addr) strin
 	return strings.Join(keys, ",")
 }
 
-// parseBoundKeys drops malformed annotation entries.
-func parseBoundKeys(value string) []domain.PortKey {
-	var keys []domain.PortKey
-	for _, entry := range strings.Split(value, ",") {
-		entry = strings.TrimSpace(entry)
-		if entry == "" {
-			continue
-		}
-		parts := strings.Split(entry, "/")
-		if len(parts) != 3 {
-			continue
-		}
-		addr, err := netip.ParseAddr(parts[0])
-		if err != nil {
-			continue
-		}
-		port, err := strconv.ParseInt(parts[2], 10, 32)
-		if err != nil {
-			continue
-		}
-		keys = append(keys, domain.PortKey{Addr: addr.Unmap(), Proto: corev1.Protocol(parts[1]), Port: int32(port)})
-	}
-	return keys
-}
-
-func (r *ServiceReconciler) SetupWithManager(mgr ctrl.Manager) error {
+func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		Named("service").
 		For(&corev1.Service{}, builder.WithPredicates(LoadBalancerServicePredicate())).
@@ -407,7 +337,7 @@ func readyStatus(node *corev1.Node) corev1.ConditionStatus {
 	return ""
 }
 
-func (r *ServiceReconciler) mapNodeToServices(ctx context.Context, _ client.Object) []reconcile.Request {
+func (r *Reconciler) mapNodeToServices(ctx context.Context, _ client.Object) []reconcile.Request {
 	var serviceList corev1.ServiceList
 	if err := r.List(ctx, &serviceList); err != nil {
 		return nil
@@ -426,7 +356,7 @@ func (r *ServiceReconciler) mapNodeToServices(ctx context.Context, _ client.Obje
 }
 
 // mapSliceToService prefers an unnecessary reconcile over a missed update.
-func (r *ServiceReconciler) mapSliceToService(ctx context.Context, object client.Object) []reconcile.Request {
+func (r *Reconciler) mapSliceToService(ctx context.Context, object client.Object) []reconcile.Request {
 	serviceName := object.GetLabels()[endpoints.ServiceNameLabel]
 	if serviceName == "" {
 		return nil
