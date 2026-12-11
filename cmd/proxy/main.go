@@ -54,12 +54,16 @@ func main() {
 		os.Exit(1)
 	}
 
-	crowdSec, err := bouncer.options(os.Getenv, os.ReadFile)
+	crowdSec, crowdSecKey, err := bouncer.options(os.Getenv, os.ReadFile)
 	if err != nil {
 		logger.Error(err, "invalid CrowdSec configuration")
 		os.Exit(1)
 	}
 	if crowdSec != nil {
+		if err := os.Setenv(crowdSecLoadedKeyEnv, crowdSecKey); err != nil {
+			logger.Error(err, "unable to hand the CrowdSec API key to Caddy")
+			os.Exit(1)
+		}
 		logger.Info("CrowdSec bouncer enabled", "lapiURL", crowdSec.APIURL, "appSecURL", crowdSec.AppSecURL,
 			"groups", crowdSec.Groups, "apiKey", bouncer.keySource())
 	}

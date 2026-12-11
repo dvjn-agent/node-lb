@@ -71,38 +71,31 @@ spec:
 `, crowdSecImage, crowdSecKey)
 }
 
+// crowdSecSecret ends the key with a newline, as files written by hand
+// often do.
 const crowdSecSecret = `apiVersion: v1
 kind: Secret
 metadata:
   name: node-lb-crowdsec
   namespace: node-lb-system
 stringData:
-  api-key: ` + crowdSecKey + "\n"
+  api-key: "` + crowdSecKey + `\n"
+`
 
-type proxyContainer struct {
-	Args []string        `json:"args,omitempty"`
-	Env  json.RawMessage `json:"env"`
-}
-
-func proxyContainerSpec(t *testing.T) proxyContainer {
+// proxyPodSpec returns the proxy DaemonSet's pod spec.
+func proxyPodSpec(t *testing.T) map[string]any {
 	t.Helper()
-	var c proxyContainer
-	raw := kubectl(t, "-n", gatewayNamespace, "get", "daemonset/node-lb-proxy", "-o", "jsonpath={.spec.template.spec.containers[0]}")
-	if err := json.Unmarshal([]byte(raw), &c); err != nil {
+	var spec map[string]any
+	raw := kubectl(t, "-n", gatewayNamespace, "get", "daemonset/node-lb-proxy", "-o", "jsonpath={.spec.template.spec}")
+	if err := json.Unmarshal([]byte(raw), &spec); err != nil {
 		t.Fatal(err)
 	}
-	return c
+	return spec
 }
 
-func setProxyContainer(t *testing.T, args []string, env json.RawMessage) {
+func setProxyPodSpec(t *testing.T, spec map[string]any) {
 	t.Helper()
-	ops := []map[string]any{{"op": "add", "path": "/spec/template/spec/containers/0/env", "value": env}}
-	if args == nil {
-		ops = append(ops, map[string]any{"op": "remove", "path": "/spec/template/spec/containers/0/args"})
-	} else {
-		ops = append(ops, map[string]any{"op": "add", "path": "/spec/template/spec/containers/0/args", "value": args})
-	}
-	patch, err := json.Marshal(ops)
+	patch, err := json.Marshal([]map[string]any{{"op": "replace", "path": "/spec/template/spec", "value": spec}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +103,46 @@ func setProxyContainer(t *testing.T, args []string, env json.RawMessage) {
 	if err := rollout("daemonset/node-lb-proxy"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// withCrowdSec adds the bouncer flags and the key file mounted from
+// crowdSecSecret to a copy of the proxy pod spec.
+func withCrowdSec(t *testing.T, spec map[string]any) map[string]any {
+	t.Helper()
+	var copied map[string]any
+	raw, _ := json.Marshal(spec)
+	if err := json.Unmarshal(raw, &copied); err != nil {
+		t.Fatal(err)
+	}
+	container := copied["containers"].([]any)[0].(map[string]any)
+	args, _ := container["args"].([]any)
+	container["args"] = append(args,
+		"-crowdsec-lapi-url", "http://crowdsec.default.svc:8080",
+		"-crowdsec-appsec-url", "http://crowdsec.default.svc:7422",
+		"-crowdsec-groups", "default",
+		"-crowdsec-api-key-file", "/run/secrets/crowdsec/api-key")
+	mounts, _ := container["volumeMounts"].([]any)
+	container["volumeMounts"] = append(mounts, map[string]any{"name": "crowdsec", "mountPath": "/run/secrets/crowdsec", "readOnly": true})
+	volumes, _ := copied["volumes"].([]any)
+	copied["volumes"] = append(volumes, map[string]any{"name": "crowdsec", "secret": map[string]any{"secretName": "node-lb-crowdsec"}})
+	return copied
+}
+
+// failedPulls counts the bouncer's LAPI errors in the proxy pods' logs.
+func failedPulls() (int, error) {
+	logs, err := kubectlOut("-n", gatewayNamespace, "logs", "-l", proxyPods, "--all-containers", "--tail=-1")
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, line := range strings.Split(logs, "\n") {
+		var entry map[string]any
+		if json.Unmarshal([]byte(line), &entry) == nil && entry["logger"] == "crowdsec" &&
+			entry["level"] == "error" && entry["address"] == "http://crowdsec.default.svc:8080" {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // proxyAccessLog finds the access log line of the request for uri in the
@@ -152,24 +185,11 @@ func TestCrowdSecBouncer(t *testing.T) {
 	kubectlApply(t, crowdSecManifest())
 	waitForRollout(t, "crowdsec")
 
-	original := proxyContainerSpec(t)
+	original := proxyPodSpec(t)
 	kubectlApply(t, crowdSecSecret)
 	defer kubectl(t, "-n", gatewayNamespace, "delete", "secret", "node-lb-crowdsec", "--ignore-not-found")
-	defer setProxyContainer(t, original.Args, original.Env)
-	var env []any
-	if err := json.Unmarshal(original.Env, &env); err != nil {
-		t.Fatal(err)
-	}
-	env = append(env, map[string]any{"name": "CROWDSEC_API_KEY", "valueFrom": map[string]any{
-		"secretKeyRef": map[string]any{"name": "node-lb-crowdsec", "key": "api-key"}}})
-	withKey, err := json.Marshal(env)
-	if err != nil {
-		t.Fatal(err)
-	}
-	setProxyContainer(t, append(append([]string(nil), original.Args...),
-		"-crowdsec-lapi-url", "http://crowdsec.default.svc:8080",
-		"-crowdsec-appsec-url", "http://crowdsec.default.svc:7422",
-		"-crowdsec-groups", "default"), withKey)
+	defer setProxyPodSpec(t, original)
+	setProxyPodSpec(t, withCrowdSec(t, original))
 
 	backend(t, "cs-web", 1)
 	kubectlApply(t, gatewayManifest("cs-public", "default", listenerSpec{name: "http", protocol: "HTTP", port: 80}))
@@ -217,7 +237,10 @@ func TestCrowdSecBouncer(t *testing.T) {
 		out, err := kubectlOut("get", "pods", "-l", "app=crowdsec", "-o", "name")
 		return err == nil && out == "", fmt.Sprintf("%s %v", out, err)
 	})
-	time.Sleep(settleDuration)
+	waitFor(t, crowdSecPull, "a failed periodic pull on each proxy pod", func() (bool, string) {
+		n, err := failedPulls()
+		return err == nil && n >= 2, fmt.Sprintf("%d failed pulls %v", n, err)
+	})
 	for _, check := range []struct {
 		ip   string
 		code int

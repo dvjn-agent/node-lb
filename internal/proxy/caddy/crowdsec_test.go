@@ -2,8 +2,10 @@ package caddy
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -17,11 +19,13 @@ import (
 	"github.com/dvjn/node-lb/internal/proxy/caddyconfig"
 )
 
-// fakeLAPI bans 127.0.0.1 in its startup decision stream.
+// fakeLAPI bans 127.0.0.1 in its startup decision stream. While failing,
+// it answers every pull with 503.
 type fakeLAPI struct {
 	*httptest.Server
-	pulls atomic.Int32
-	key   atomic.Value
+	pulls, failed atomic.Int32
+	failing       atomic.Bool
+	key           atomic.Value
 }
 
 func newFakeLAPI(t *testing.T) *fakeLAPI {
@@ -32,6 +36,11 @@ func newFakeLAPI(t *testing.T) *fakeLAPI {
 			return
 		}
 		l.key.Store(r.Header.Get("X-Api-Key"))
+		if l.failing.Load() {
+			l.failed.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		l.pulls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Query().Get("startup") == "true" {
@@ -94,6 +103,29 @@ func clientFrom(ip string) *http.Client {
 	return &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, DialContext: dialer.DialContext}}
 }
 
+func waitUntil(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !done(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+}
+
+// post sends size bytes to same.example on port.
+func post(t *testing.T, client *http.Client, port int32, size int) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/upload", port), bytes.NewReader(make([]byte, size)))
+	req.Host = "same.example"
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("POST %d bytes on %d: %v", size, port, err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body)
+}
+
 func closedURL(t *testing.T) string {
 	return fmt.Sprintf("http://127.0.0.1:%d", freePort(t))
 }
@@ -119,7 +151,8 @@ func TestEmbeddedCaddyCrowdSec(t *testing.T) {
 	const key = "test-bouncer-key"
 	t.Setenv("NODE_LB_TEST_CROWDSEC_KEY", key)
 	lapi := newFakeLAPI(t)
-	f.crowdsec = &caddyconfig.CrowdSec{APIURL: lapi.URL, APIKey: "{env.NODE_LB_TEST_CROWDSEC_KEY}", Groups: []string{"default"}}
+	f.crowdsec = &caddyconfig.CrowdSec{APIURL: lapi.URL, APIKey: "{env.NODE_LB_TEST_CROWDSEC_KEY}", Groups: []string{"default"},
+		PullInterval: 500 * time.Millisecond}
 
 	c := &Runtime{}
 	defer func() {
@@ -162,10 +195,9 @@ func TestEmbeddedCaddyCrowdSec(t *testing.T) {
 				var entry accessLine
 				json.Unmarshal([]byte(line), &entry)
 				if entry.Request.ClientIP == "127.0.0.1" && entry.Request.Host == "same.example" {
-					if k := fmt.Sprintf("%s %d %s", entry.Logger, entry.Status, entry.Request.URI); want[k] == false {
-						if _, ok := want[k]; ok {
-							want[k] = true
-						}
+					k := fmt.Sprintf("%s %d %s", entry.Logger, entry.Status, entry.Request.URI)
+					if _, ok := want[k]; ok {
+						want[k] = true
 					}
 				}
 			}
@@ -186,14 +218,23 @@ func TestEmbeddedCaddyCrowdSec(t *testing.T) {
 		}
 	})
 
-	t.Run("an unreachable LAPI keeps serving", func(t *testing.T) {
+	t.Run("a LAPI that fails or stops after startup keeps serving", func(t *testing.T) {
+		waitUntil(t, "two periodic pulls after the startup pull", func() bool { return lapi.pulls.Load() >= 3 })
+		check := func(when string) {
+			t.Helper()
+			if code, _, _ := get(t, other, f.ports["a-http"], "same.example", "/"); code != 200 {
+				t.Errorf("another client %s = %d, want 200", when, code)
+			}
+			if code, _, _ := get(t, banned, f.ports["a-http"], "same.example", "/"); code != http.StatusForbidden {
+				t.Errorf("the banned client %s = %d, want the last known ban to hold", when, code)
+			}
+		}
+		lapi.failing.Store(true)
+		waitUntil(t, "two failed periodic pulls", func() bool { return lapi.failed.Load() >= 2 })
+		check("while the LAPI answers 503")
 		lapi.Close()
-		if code, _, _ := get(t, other, f.ports["a-http"], "same.example", "/"); code != 200 {
-			t.Errorf("another client after the LAPI stopped = %d, want 200", code)
-		}
-		if code, _, _ := get(t, banned, f.ports["a-http"], "same.example", "/"); code != http.StatusForbidden {
-			t.Errorf("the banned client after the LAPI stopped = %d, want the last known ban to hold", code)
-		}
+		time.Sleep(1500 * time.Millisecond)
+		check("after the LAPI stopped for three pull intervals")
 	})
 
 	t.Run("a config loaded while CrowdSec is unreachable serves", func(t *testing.T) {
@@ -208,10 +249,18 @@ func TestEmbeddedCaddyCrowdSec(t *testing.T) {
 		if took := time.Since(start); took > 2*time.Second {
 			t.Errorf("the request took %s with CrowdSec down", took)
 		}
+		if code, body := post(t, banned, f.ports["a-http"], 3<<20); code != 200 || body != "up1 same.example 3145728" {
+			t.Errorf("a 3 MiB POST with AppSec down = %d %q, want the whole body upstream", code, body)
+		}
 	})
 
 	t.Run("AppSec blocks on protected groups only", func(t *testing.T) {
+		var largestBody atomic.Int64
 		appsec := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n, _ := io.Copy(io.Discard, r.Body)
+			if n > largestBody.Load() {
+				largestBody.Store(n)
+			}
 			if r.Header.Get("X-Crowdsec-Appsec-Api-Key") != key {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
@@ -236,6 +285,12 @@ func TestEmbeddedCaddyCrowdSec(t *testing.T) {
 		}
 		if code, _, _ := get(t, other, f.ports["b-http"], "same.example", "/?q=attack"); code != 200 {
 			t.Errorf("the same request on the unprotected group = %d, want 200", code)
+		}
+		if code, body := post(t, other, f.ports["a-http"], 3<<20); code != 200 || body != "up1 same.example 3145728" {
+			t.Errorf("a 3 MiB POST on the protected group = %d %q, want the whole body upstream", code, body)
+		}
+		if n := largestBody.Load(); n != caddyconfig.AppSecMaxBodyBytes {
+			t.Errorf("AppSec received a %d byte body, want the %d byte cap", n, caddyconfig.AppSecMaxBodyBytes)
 		}
 	})
 }

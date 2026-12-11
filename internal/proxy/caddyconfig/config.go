@@ -47,7 +47,9 @@ type apps struct {
 type crowdSecApp struct {
 	APIURL          string `json:"api_url"`
 	APIKey          string `json:"api_key"`
+	TickerInterval  string `json:"ticker_interval,omitempty"`
 	AppSecURL       string `json:"appsec_url,omitempty"`
+	AppSecMaxBody   int    `json:"appsec_max_body_bytes,omitempty"`
 	EnableStreaming bool   `json:"enable_streaming"`
 	EnableHardFails bool   `json:"enable_hard_fails"`
 	AppSecFailOpen  bool   `json:"appsec_fail_open"`

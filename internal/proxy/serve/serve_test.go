@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
+	"github.com/go-logr/logr/funcr"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -155,6 +157,28 @@ func TestServeLoadsTheRenderedConfigWithoutWriting(t *testing.T) {
 	config := string(loader.configs[0])
 	if !strings.Contains(config, fmt.Sprintf(`":%d"`, published)) || !strings.Contains(config, "10.0.0.1:8080") {
 		t.Errorf("the config does not serve the route on the published internal port %d: %s", published, config)
+	}
+}
+
+func TestServeReportsAnUnservedProtectedGroupOnce(t *testing.T) {
+	groupService := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Namespace: proxyOptions.Namespace, Name: proxy.ServiceName("public"),
+			Labels: map[string]string{proxy.ManagedByLabel: proxy.ManagedByValue}},
+		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeLoadBalancer, Ports: []corev1.ServicePort{
+			{Name: "tcp-80", Protocol: corev1.ProtocolTCP, Port: 80, TargetPort: intstr.FromInt32(12345)}}},
+	}
+	var logged []string
+	ctx := logr.NewContext(context.Background(), funcr.New(func(prefix, args string) { logged = append(logged, args) }, funcr.Options{}))
+	serve := &Reconciler{Client: newClient(t, &writes{}, append(objects(), groupService)...), Loader: &recordingLoader{},
+		Options: options, Proxy: proxyOptions, Caddy: caddyconfig.Options{DataDir: "/data", CrowdSec: &caddyconfig.CrowdSec{
+			APIURL: "http://lapi:8080", APIKey: "{env.KEY}", Groups: []string{"public", "pubic"}}}}
+	for range 2 {
+		if _, err := serve.Reconcile(ctx, ctrl.Request{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(logged) != 1 || !strings.Contains(logged[0], `"group"="pubic"`) {
+		t.Errorf("logged %q, want one warning for pubic", logged)
 	}
 }
 

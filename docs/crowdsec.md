@@ -58,17 +58,25 @@ Flags:
   other flags are refused.
 - `-crowdsec-groups`: comma-separated node-lb groups to protect. Required.
   Every route of these groups is checked; other groups are served as
-  before. A group with no Gateway yet is protected once one appears.
+  before. A group with no Gateway yet is protected once one appears; until
+  then each proxy pod logs a warning naming it, which also catches a
+  misspelt group.
 - `-crowdsec-appsec-url`: optional URL of a CrowdSec AppSec component. When
   set, the proxy also sends each request on a protected group to AppSec, and
-  refuses it when AppSec blocks it.
+  refuses it when AppSec blocks it. AppSec sees at most the first 1 MiB of a
+  request body; the backend still gets the whole body.
 - `-crowdsec-api-key-file`: read the key from this file instead of the
   `CROWDSEC_API_KEY` environment variable, for example from a mounted
   Secret.
 
-The proxy exits at startup when the flags are inconsistent or the key is
-missing or empty. It logs the LAPI and AppSec URLs, the groups and where the
-key comes from; it never logs the key.
+The proxy reads the key once, at startup. After rotating it, restart the
+proxy pods. One trailing newline (or CRLF) is dropped; the proxy exits at
+startup when the key is missing, empty or has other leading or trailing
+whitespace, or when the flags are inconsistent. It logs the LAPI and AppSec
+URLs, the groups and where the key comes from; it never logs the key.
+
+A wrong key does not stop the proxy: the LAPI refuses its pulls, the proxy
+logs an error for each, and it refuses no request.
 
 A refused request gets an empty `403` response, and is still access-logged.
 
@@ -80,14 +88,24 @@ serving.
 - The proxy keeps a copy of the LAPI's decisions in memory and refreshes it
   every 60 seconds. A new ban takes up to a minute to apply.
 - If the LAPI stops answering, the proxy keeps enforcing the decisions it
-  last fetched, and keeps serving everyone else. It retries in the
-  background.
+  last fetched, and keeps serving everyone else. Those bans do not lapse
+  during the outage, even past their own duration: the proxy only drops a
+  decision when the LAPI reports it deleted or expired. The proxy keeps
+  pulling every 60 seconds and picks up changes on the first pull after the
+  LAPI is back.
 - When the proxy starts, or reloads its Caddy config (after any change to a
-  Gateway, route, certificate or backend endpoint), it fetches all decisions
-  again. Until that fetch succeeds, no request is refused. While the LAPI is
-  down that lasts until it is back.
+  Gateway, route, certificate or backend endpoint, such as a backend pod
+  rollout), it forgets its decisions and fetches all of them again, the
+  community blocklist included. Until that fetch succeeds, no request is
+  refused. If the LAPI is down, the proxy retries with a growing, randomised
+  delay of up to 2 minutes, so enforcement resumes up to 2 minutes after the
+  LAPI is back.
 - If the AppSec component cannot be reached or fails, requests are served.
   AppSec checks wait at most 2 seconds.
+
+Each config load logs `"msg":"started"` and the bouncer's startup lines at
+info level, and LAPI or AppSec failures at error level, under the logger
+`crowdsec`.
 
 ## On the CrowdSec side
 

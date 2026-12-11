@@ -101,7 +101,8 @@ func newFixture(t *testing.T) (f *fixture, home, dataDir string) {
 	for i := range 2 {
 		name := fmt.Sprintf("up%d", i+1)
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			fmt.Fprintf(w, "%s %s", name, r.Host)
+			n, _ := io.Copy(io.Discard, r.Body)
+			fmt.Fprintf(w, "%s %s %d", name, r.Host, n)
 		}))
 		t.Cleanup(server.Close)
 		f.upstreams = append(f.upstreams, strings.TrimPrefix(server.URL, "http://"))

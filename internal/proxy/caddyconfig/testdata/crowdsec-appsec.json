@@ -244,8 +244,10 @@
     },
     "crowdsec": {
       "api_url": "http://crowdsec.crowdsec:8080",
-      "api_key": "{file./run/secrets/crowdsec/api-key}",
+      "api_key": "{env.NODE_LB_PROXY_CROWDSEC_API_KEY}",
+      "ticker_interval": "15s",
       "appsec_url": "http://crowdsec-appsec.crowdsec:7422",
+      "appsec_max_body_bytes": 1048576,
       "enable_streaming": true,
       "enable_hard_fails": false,
       "appsec_fail_open": true

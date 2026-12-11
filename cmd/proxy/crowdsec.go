@@ -9,27 +9,33 @@ import (
 	"github.com/dvjn/node-lb/internal/proxy/caddyconfig"
 )
 
-const crowdSecAPIKeyEnv = "CROWDSEC_API_KEY"
+const (
+	crowdSecAPIKeyEnv = "CROWDSEC_API_KEY"
+	// crowdSecLoadedKeyEnv holds the key read at startup; Caddy resolves it
+	// on every config load, so a later change to the key's source cannot
+	// break a reload.
+	crowdSecLoadedKeyEnv = "NODE_LB_PROXY_CROWDSEC_API_KEY"
+)
 
 type crowdSecFlags struct {
 	lapiURL, appSecURL, groups, apiKeyFile string
 }
 
-// options checks the bouncer key is readable now, but hands Caddy a
-// placeholder, so the key never appears in a rendered config.
-func (f crowdSecFlags) options(getenv func(string) string, readFile func(string) ([]byte, error)) (*caddyconfig.CrowdSec, error) {
+// options reads the bouncer key once and returns it apart from the Caddy
+// options, which name it only by the placeholder of crowdSecLoadedKeyEnv.
+func (f crowdSecFlags) options(getenv func(string) string, readFile func(string) ([]byte, error)) (*caddyconfig.CrowdSec, string, error) {
 	if f.lapiURL == "" {
 		if f.appSecURL != "" || f.groups != "" || f.apiKeyFile != "" {
-			return nil, errors.New("-crowdsec-appsec-url, -crowdsec-groups and -crowdsec-api-key-file need -crowdsec-lapi-url")
+			return nil, "", errors.New("-crowdsec-appsec-url, -crowdsec-groups and -crowdsec-api-key-file need -crowdsec-lapi-url")
 		}
-		return nil, nil
+		return nil, "", nil
 	}
 	for flag, raw := range map[string]string{"-crowdsec-lapi-url": f.lapiURL, "-crowdsec-appsec-url": f.appSecURL} {
 		if raw == "" {
 			continue
 		}
 		if u, err := url.Parse(raw); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, fmt.Errorf("%s %q is not an http or https URL", flag, raw)
+			return nil, "", fmt.Errorf("%s %q is not an http or https URL", flag, raw)
 		}
 	}
 	var groups []string
@@ -39,24 +45,25 @@ func (f crowdSecFlags) options(getenv func(string) string, readFile func(string)
 		}
 	}
 	if len(groups) == 0 {
-		return nil, errors.New("-crowdsec-lapi-url needs -crowdsec-groups to name at least one group")
+		return nil, "", errors.New("-crowdsec-lapi-url needs -crowdsec-groups to name at least one group")
 	}
 
-	key, placeholder := getenv(crowdSecAPIKeyEnv), "{env."+crowdSecAPIKeyEnv+"}"
+	key := getenv(crowdSecAPIKeyEnv)
 	if f.apiKeyFile != "" {
-		if strings.ContainsAny(f.apiKeyFile, "{}") {
-			return nil, fmt.Errorf("-crowdsec-api-key-file %q must not contain braces", f.apiKeyFile)
-		}
 		raw, err := readFile(f.apiKeyFile)
 		if err != nil {
-			return nil, fmt.Errorf("reading the CrowdSec API key: %w", err)
+			return nil, "", fmt.Errorf("reading the CrowdSec API key: %w", err)
 		}
-		key, placeholder = string(raw), "{file."+f.apiKeyFile+"}"
+		key = string(raw)
 	}
-	if strings.TrimSpace(key) == "" {
-		return nil, fmt.Errorf("no CrowdSec API key: set $%s or -crowdsec-api-key-file", crowdSecAPIKeyEnv)
+	key = strings.TrimSuffix(strings.TrimSuffix(key, "\n"), "\r")
+	switch {
+	case key == "":
+		return nil, "", fmt.Errorf("no CrowdSec API key: set $%s or -crowdsec-api-key-file", crowdSecAPIKeyEnv)
+	case strings.TrimSpace(key) != key:
+		return nil, "", fmt.Errorf("the CrowdSec API key from %s has leading or trailing whitespace", f.keySource())
 	}
-	return &caddyconfig.CrowdSec{APIURL: f.lapiURL, APIKey: placeholder, AppSecURL: f.appSecURL, Groups: groups}, nil
+	return &caddyconfig.CrowdSec{APIURL: f.lapiURL, APIKey: "{env." + crowdSecLoadedKeyEnv + "}", AppSecURL: f.appSecURL, Groups: groups}, key, nil
 }
 
 func (f crowdSecFlags) keySource() string {

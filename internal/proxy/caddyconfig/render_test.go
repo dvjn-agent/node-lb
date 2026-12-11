@@ -234,7 +234,7 @@ var crowdSecGoldens = map[string]struct {
 	"crowdsec-one-group": {"groups-isolated", CrowdSec{APIURL: "http://crowdsec.crowdsec:8080",
 		APIKey: "{env.CROWDSEC_API_KEY}", Groups: []string{"internal"}}},
 	"crowdsec-appsec": {"http-https-redirect", CrowdSec{APIURL: "http://crowdsec.crowdsec:8080",
-		APIKey: "{file./run/secrets/crowdsec/api-key}", AppSecURL: "http://crowdsec-appsec.crowdsec:7422", Groups: []string{"default"}}},
+		APIKey: "{env.NODE_LB_PROXY_CROWDSEC_API_KEY}", PullInterval: 15 * time.Second, AppSecURL: "http://crowdsec-appsec.crowdsec:7422", Groups: []string{"default"}}},
 }
 
 func TestRenderGolden(t *testing.T) {
@@ -306,7 +306,7 @@ func TestRenderBouncesOnlyProtectedGroups(t *testing.T) {
 			app, _ := json.Marshal(apps["crowdsec"])
 			wantApp := `{"api_key":"{env.KEY}","api_url":"http://lapi:8080","appsec_fail_open":true,"enable_hard_fails":false,"enable_streaming":true}`
 			if appSec != "" {
-				wantApp = `{"api_key":"{env.KEY}","api_url":"http://lapi:8080","appsec_fail_open":true,"appsec_url":"http://appsec:7422","enable_hard_fails":false,"enable_streaming":true}`
+				wantApp = `{"api_key":"{env.KEY}","api_url":"http://lapi:8080","appsec_fail_open":true,"appsec_max_body_bytes":1048576,"appsec_url":"http://appsec:7422","enable_hard_fails":false,"enable_streaming":true}`
 			}
 			if string(app) != wantApp {
 				t.Errorf("%s: crowdsec app = %s, want %s", name, app, wantApp)
@@ -333,11 +333,42 @@ func TestRenderBouncesOnlyProtectedGroups(t *testing.T) {
 				t.Errorf("%s: the bouncer changed more than the protected servers' first route:\n%s\n%s", name, plainRaw, bouncedRaw)
 			}
 
-			unprotected := regexp.MustCompile(`"default:\d+":\{.*?"logs":\{[^}]*\}\}`)
-			if a, b := unprotected.FindAllString(string(plainRaw), -1), unprotected.FindAllString(string(bouncedRaw), -1); len(a) == 0 || !slices.Equal(a, b) {
-				t.Errorf("%s: an unprotected server's bytes changed", name)
+			for serverName, rawServer := range unprotectedServers(t, bouncedRaw) {
+				if want := unprotectedServers(t, plainRaw)[serverName]; !bytes.Equal(rawServer, want) {
+					t.Errorf("%s/%s: an unprotected server's bytes changed", name, serverName)
+				}
 			}
 		}
+	}
+}
+
+func unprotectedServers(t *testing.T, raw []byte) map[string]json.RawMessage {
+	t.Helper()
+	var cfg decoded
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	servers := map[string]json.RawMessage{}
+	for name, server := range cfg.Apps.HTTP.Servers {
+		if !strings.HasPrefix(name, "internal:") {
+			servers[name] = server
+		}
+	}
+	if len(servers) == 0 {
+		t.Fatal("no unprotected servers to compare")
+	}
+	return servers
+}
+
+func TestUnservedProtectedGroups(t *testing.T) {
+	m, ports := scenario(t, goldenScenarios(t)["groups-isolated"])
+	delete(ports, "internal")
+	cs := &CrowdSec{Groups: []string{"pubic", "default", "internal", "pubic"}}
+	if got := UnservedProtectedGroups(m, ports, cs); !slices.Equal(got, []string{"internal", "pubic"}) {
+		t.Errorf("unserved = %v, want internal (unpublished) and pubic (unknown)", got)
+	}
+	if got := UnservedProtectedGroups(m, ports, nil); got != nil {
+		t.Errorf("unserved without CrowdSec = %v", got)
 	}
 }
 
