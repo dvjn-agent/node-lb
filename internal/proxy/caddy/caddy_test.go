@@ -31,6 +31,7 @@ import (
 
 	"github.com/dvjn/node-lb/internal/domain"
 	"github.com/dvjn/node-lb/internal/endpoints"
+	"github.com/dvjn/node-lb/internal/proxy"
 	"github.com/dvjn/node-lb/internal/proxy/caddyconfig"
 	"github.com/dvjn/node-lb/internal/proxy/gatewayapi"
 )
@@ -204,11 +205,11 @@ func (f *fixture) render(dataDir string) []byte {
 		EndpointSlices: slices,
 		Secrets:        secrets,
 	}, gatewayapi.Options{ControllerName: gatewayapi.DefaultControllerName})
-	ports := gatewayapi.PortMap{
+	ports := proxy.PortMap{
 		"default":  {80: f.ports["a-http"], 443: f.ports["a-https"]},
 		"internal": {80: f.ports["b-http"], 443: f.ports["b-https"]},
 	}
-	cfg, err := caddyconfig.Render(m, ports, dataDir)
+	cfg, err := caddyconfig.Render(m.Plan(), ports, dataDir)
 	if err != nil {
 		f.t.Fatal(err)
 	}

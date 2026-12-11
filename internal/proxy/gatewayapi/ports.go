@@ -17,14 +17,11 @@ const (
 	InternalPortSize = 10000
 )
 
-// PortMap maps a group to its listener ports and their internal ports.
-type PortMap map[string]map[int32]int32
-
 // AllocatePorts keeps every internal port already published on a group's
 // Service, then places new ones at a hash-preferred free port. The second
 // result names groups for which the range ran out.
-func AllocatePorts(m Model, services []corev1.Service, o proxy.Options) (PortMap, map[string]bool) {
-	allocated := PortMap{}
+func AllocatePorts(m Model, services []corev1.Service, o proxy.Options) (proxy.PortMap, map[string]bool) {
+	allocated := proxy.PortMap{}
 	used := map[int32]bool{}
 	for _, group := range m.Groups {
 		if len(group.Ports) == 0 {
@@ -74,8 +71,8 @@ func freePort(key string, used map[int32]bool) (int32, bool) {
 // ServedPorts reads the internal ports the leader has published. A pod
 // serves a listener port only once its group's Service maps it, and never
 // serves one internal port for two groups.
-func ServedPorts(m Model, services []corev1.Service, o proxy.Options) PortMap {
-	served := PortMap{}
+func ServedPorts(m Model, services []corev1.Service, o proxy.Options) proxy.PortMap {
+	served := proxy.PortMap{}
 	used := map[int32]bool{}
 	for _, group := range m.Groups {
 		published := publishedPorts(GroupService(services, group.Name, o))

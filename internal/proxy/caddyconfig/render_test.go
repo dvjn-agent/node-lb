@@ -138,20 +138,23 @@ func tlsSecret(t *testing.T, name string, hosts ...string) corev1.Secret {
 
 // scenario resolves a snapshot, allocates ports as the leader would and
 // replaces generated PEM with stable text so golden files stay fixed.
-func scenario(t *testing.T, s gatewayapi.Snapshot) (gatewayapi.Model, gatewayapi.PortMap) {
+func scenario(t *testing.T, s gatewayapi.Snapshot) (proxy.Plan, proxy.PortMap) {
 	t.Helper()
 	s.GatewayClasses = []gatewayv1.GatewayClass{class()}
 	m := gatewayapi.Resolve(s, options)
 	ports, _ := gatewayapi.AllocatePorts(m, nil, proxyOptions)
-	for _, g := range m.Gateways {
-		for _, l := range g.Listeners {
-			if l.Certificate != nil {
-				l.Certificate.Cert = []byte("CERT " + l.Certificate.Tag)
-				l.Certificate.Key = []byte("KEY " + l.Certificate.Tag)
+	plan := m.Plan()
+	for _, group := range plan.Groups {
+		for _, server := range group.Servers {
+			for _, host := range server.Hosts {
+				if c := host.Certificate; c != nil {
+					c.Cert = []byte("CERT " + c.Tag)
+					c.Key = []byte("KEY " + c.Tag)
+				}
 			}
 		}
 	}
-	return m, ports
+	return plan, ports
 }
 
 func goldenScenarios(t *testing.T) map[string]gatewayapi.Snapshot {
@@ -406,17 +409,17 @@ func TestRenderIsDeterministic(t *testing.T) {
 
 func TestPathMatchers(t *testing.T) {
 	tests := []struct {
-		match gatewayapi.PathMatch
+		match proxy.PathMatch
 		yes   []string
 		no    []string
 	}{
-		{gatewayapi.PathMatch{Type: gatewayv1.PathMatchExact, Value: "/foo"}, []string{"/foo"}, []string{"/foo/", "/foobar", "/Foo"}},
-		{gatewayapi.PathMatch{Type: gatewayv1.PathMatchExact, Value: "/a.b"}, []string{"/a.b"}, []string{"/axb"}},
-		{gatewayapi.PathMatch{Type: gatewayv1.PathMatchPathPrefix, Value: "/foo"}, []string{"/foo", "/foo/", "/foo/bar"}, []string{"/foobar", "/FOO"}},
-		{gatewayapi.PathMatch{Type: gatewayv1.PathMatchPathPrefix, Value: "/foo/"}, []string{"/foo", "/foo/bar"}, []string{"/foobar"}},
+		{proxy.PathMatch{Type: proxy.PathExact, Value: "/foo"}, []string{"/foo"}, []string{"/foo/", "/foobar", "/Foo"}},
+		{proxy.PathMatch{Type: proxy.PathExact, Value: "/a.b"}, []string{"/a.b"}, []string{"/axb"}},
+		{proxy.PathMatch{Type: proxy.PathPrefix, Value: "/foo"}, []string{"/foo", "/foo/", "/foo/bar"}, []string{"/foobar", "/FOO"}},
+		{proxy.PathMatch{Type: proxy.PathPrefix, Value: "/foo/"}, []string{"/foo", "/foo/bar"}, []string{"/foobar"}},
 	}
 	for _, test := range tests {
-		m, ok := entryMatcher(entry{path: test.match})
+		m, ok := routeMatcher(proxy.Route{Match: proxy.Match{Path: test.match}})
 		if !ok || m.PathRegexp == nil {
 			t.Fatalf("%+v: no path matcher", test.match)
 		}
@@ -432,7 +435,7 @@ func TestPathMatchers(t *testing.T) {
 			}
 		}
 	}
-	if _, ok := entryMatcher(entry{path: gatewayapi.PathMatch{Type: gatewayv1.PathMatchPathPrefix, Value: "/"}}); ok {
+	if _, ok := routeMatcher(proxy.Route{Match: proxy.Match{Path: proxy.PathMatch{Type: proxy.PathPrefix, Value: "/"}}}); ok {
 		t.Error(`PathPrefix "/" with no hostname should match everything`)
 	}
 }
@@ -452,5 +455,18 @@ func TestWildcardHostMatcher(t *testing.T) {
 	}
 	if exact := hostMatcher("a.example.com"); !slices.Equal(exact.Host, []string{"a.example.com"}) {
 		t.Errorf("exact host matcher = %+v", exact)
+	}
+}
+
+func TestRenderRefusesAServerItCannotServe(t *testing.T) {
+	ports := proxy.PortMap{"default": {80: 10080}}
+	for name, server := range map[string]proxy.Server{
+		"unknown protocol":     {Port: 80, Protocol: "UDP", Hosts: []proxy.Host{{}}},
+		"HTTPS without a cert": {Port: 80, Protocol: proxy.HTTPS, Hosts: []proxy.Host{{Hostname: "a.example"}}},
+	} {
+		plan := proxy.Plan{Groups: []proxy.Group{{Name: "default", Servers: []proxy.Server{server}}}}
+		if _, err := Render(plan, ports, "/data"); err == nil {
+			t.Errorf("%s: rendered without error", name)
+		}
 	}
 }

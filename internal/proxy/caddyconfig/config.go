@@ -1,4 +1,4 @@
-// Package caddyconfig renders a resolved gateway model as Caddy JSON.
+// Package caddyconfig renders a serving plan as Caddy JSON.
 package caddyconfig
 
 type config struct {

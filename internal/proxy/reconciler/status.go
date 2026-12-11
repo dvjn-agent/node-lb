@@ -68,7 +68,7 @@ func (r *StatusReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl.
 
 // syncServices creates and updates one Service per group and deletes the
 // managed Services of groups that no longer need one.
-func (r *StatusReconciler) syncServices(ctx context.Context, model gatewayapi.Model, snapshot gatewayapi.Snapshot, ports gatewayapi.PortMap) error {
+func (r *StatusReconciler) syncServices(ctx context.Context, model gatewayapi.Model, snapshot gatewayapi.Snapshot, ports proxy.PortMap) error {
 	logger := log.FromContext(ctx)
 	wanted := map[string]bool{}
 	var mismatched []string

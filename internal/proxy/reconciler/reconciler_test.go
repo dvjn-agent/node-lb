@@ -169,7 +169,7 @@ func TestServeLoadsTheRenderedConfigWithoutWriting(t *testing.T) {
 		t.Fatal(err)
 	}
 	model := gatewayapi.Resolve(snapshot, options)
-	want, err := caddyconfig.Render(model, gatewayapi.ServedPorts(model, snapshot.Services, proxyOptions), "/data")
+	want, err := caddyconfig.Render(model.Plan(), gatewayapi.ServedPorts(model, snapshot.Services, proxyOptions), "/data")
 	if err != nil {
 		t.Fatal(err)
 	}

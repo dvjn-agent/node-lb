@@ -8,3 +8,6 @@ type Options struct {
 	Namespace         string
 	LoadBalancerClass string
 }
+
+// PortMap maps a group to its listener ports and their internal ports.
+type PortMap map[string]map[int32]int32

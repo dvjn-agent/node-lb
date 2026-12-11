@@ -13,6 +13,7 @@ import (
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/dvjn/node-lb/internal/domain"
+	"github.com/dvjn/node-lb/internal/proxy"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
@@ -120,10 +121,10 @@ func TestServicesGolden(t *testing.T) {
 	}
 
 	checkGolden(t, "services.json", struct {
-		Fresh          PortMap
+		Fresh          proxy.PortMap
 		FreshExhausted map[string]bool
 		Desired        []*corev1.Service
-		Kept           PortMap
+		Kept           proxy.PortMap
 		KeptExhausted  map[string]bool
 		Merged         []*corev1.Service
 		Changed        []bool
