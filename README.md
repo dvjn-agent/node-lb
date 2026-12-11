@@ -5,10 +5,10 @@ layer 4 for any Service, layer 7 for HTTP and HTTPS through the Gateway API.
 
 - **Layer 4: LoadBalancer Services.** Assign addresses to nodes, create a
   LoadBalancer Service, and use it on its normal port. Addresses can be private,
-  tailnet or public, including public IPs behind a cloud's 1:1 NAT. Each node
-  forwards its addresses in the kernel with nftables, keeps client IPs with
-  `externalTrafficPolicy: Local`, and stops advertising its addresses while it
-  is not Ready or is cordoned.
+  public (on the node or behind a cloud's 1:1 NAT), or on overlay networks like
+  a tailnet. Each node forwards its addresses in the kernel with nftables, keeps
+  client IPs with `externalTrafficPolicy: Local`, and stops advertising its
+  addresses while it is not Ready or is cordoned.
 - **Layer 7: Gateway API.** The `proxy` component runs Caddy on your address
   groups and serves Gateways and HTTPRoutes: TLS from cert-manager Secrets,
   host and path routing, redirects, and per-request balancing across pods.
