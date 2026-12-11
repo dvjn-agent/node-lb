@@ -15,6 +15,9 @@ layer 4 for any Service, layer 7 for HTTP and HTTPS through the Gateway API.
   Gateways in one address group share its addresses, and External DNS
   publishes their routes from Gateway status.
 
+One controller is the control plane for both layers. The per-node agent and
+proxy are the data plane, and they only read from the cluster.
+
 ## Get started
 
 Follow the [quick start](docs/quick-start.md) for LoadBalancer Services, then

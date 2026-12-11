@@ -106,3 +106,19 @@ Then select that class on the Service:
       loadBalancerClass: node-lb.dvjn.dev/loadbalancer
 
 `spec.loadBalancerClass` is immutable.
+
+## Flags
+
+The controller takes:
+
+- `-loadbalancer-class`: the class described above. The group Services of the
+  Gateway API get it too.
+- `-gateway-api`: `auto` (the default) runs the Gateway API part once its CRDs
+  are installed; `false` never runs it.
+- `-controller-name`: the GatewayClass `spec.controllerName` to manage,
+  `node-lb.dvjn.dev/gateway` by default. Set the same value on the proxy.
+
+The agent takes `-loadbalancer-class`. The proxy takes `-controller-name` and
+`-data-dir`, the directory for Caddy's storage. The proxy's
+`-loadbalancer-class` is ignored and will be removed; set the class on the
+controller.
