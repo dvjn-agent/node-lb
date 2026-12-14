@@ -208,7 +208,7 @@ func installPrevious(e clusterEnv, r *upgradeResult) error {
 		if err != nil {
 			return err
 		}
-		file, err := writeTemp(name, strings.ReplaceAll(manifest, manifestImage, image))
+		file, err := writeTemp(name, manifestImage.ReplaceAllLiteralString(manifest, image))
 		if err != nil {
 			return err
 		}

@@ -7,7 +7,8 @@
       "bump-minor-pre-major": true,
       "initial-version": "0.1.0",
       "include-component-in-tag": false,
-      "skip-changelog": true
+      "skip-changelog": true,
+      "extra-files": [{ "type": "generic", "path": "deploy/node-lb.yaml" }]
     }
   },
   "changelog-sections": [

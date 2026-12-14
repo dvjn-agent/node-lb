@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -17,8 +18,7 @@ import (
 const (
 	clusterName = "node-lb-e2e"
 
-	manifestImage = "ghcr.io/dvjn/node-lb:edge"
-	e2eImage      = "ghcr.io/dvjn/node-lb:e2e"
+	e2eImage = "ghcr.io/dvjn/node-lb:e2e"
 
 	rolloutTimeout = "180s"
 
@@ -26,6 +26,9 @@ const (
 )
 
 const repoRoot = "../.."
+
+// Released manifests pin their version; older ones carry the edge tag.
+var manifestImage = regexp.MustCompile(`ghcr\.io/dvjn/node-lb:[0-9A-Za-z._-]+`)
 
 func TestMain(m *testing.M) {
 	os.Exit(runSuite(m))
@@ -217,12 +220,10 @@ func renderManifest(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Fail if tag drift would test a registry image.
-	rendered := strings.ReplaceAll(string(source), manifestImage, e2eImage)
-	if !strings.Contains(rendered, e2eImage) || strings.Contains(rendered, manifestImage) {
-		return "", fmt.Errorf("deploy/%s does not reference %s exclusively: "+
-			"update manifestImage to the tag the manifest carries", name, manifestImage)
+	if !manifestImage.Match(source) {
+		return "", fmt.Errorf("deploy/%s references no %s image", name, manifestImage)
 	}
+	rendered := manifestImage.ReplaceAllLiteralString(string(source), e2eImage)
 
 	file, err := os.CreateTemp("", "e2e-"+strings.TrimSuffix(name, ".yaml")+"-*.yaml")
 	if err != nil {
