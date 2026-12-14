@@ -12,6 +12,11 @@ You need:
     kubectl -n node-lb-system rollout status deployment/node-lb-controller
     kubectl -n node-lb-system rollout status daemonset/node-lb-forwarder
 
+The manifest runs the image of the release it comes from: `deploy/node-lb.yaml`
+at tag `v0.4.0` runs `ghcr.io/dvjn/node-lb:0.4.0`, and on `main` it runs the
+latest release. To upgrade, apply the manifest of the new release; with Flux,
+move the GitRepository to the new tag and leave the image alone.
+
 The manifest also deploys the proxy for the [Gateway API](gateway.md). Its pods
 serve nothing until the Gateway API CRDs are installed.
 
